@@ -1,0 +1,137 @@
+ObjC.import('Cocoa');
+const HOME = $.NSHomeDirectory().js;
+const SCRIPT = HOME + '/auto-login/ntu-vpn.sh';
+const LOG = HOME + '/.ntu-vpn/vpn.log';
+const ENV = { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', HOME: HOME };
+// No shell: bash runs SCRIPT directly with a fixed argument.
+function mkTask(arg) {
+  const t = $.NSTask.alloc.init;
+  t.launchPath = '/bin/bash';
+  t.arguments = $([SCRIPT, arg]);
+  t.environment = $(ENV);
+  return t;
+}
+function sh(arg) { // synchronous; only used for the quick 'status'
+  const t = mkTask(arg), p = $.NSPipe.pipe;
+  t.standardOutput = p; t.standardError = $.NSFileHandle.fileHandleWithNullDevice;
+  try { t.launch; } catch (e) { return ''; }
+  const d = p.fileHandleForReading.readDataToEndOfFile; t.waitUntilExit;
+  return $.NSString.alloc.initWithDataEncoding(d, $.NSUTF8StringEncoding).js || '';
+}
+function bg(arg) {
+  const t = mkTask(arg);
+  t.standardOutput = $.NSFileHandle.fileHandleWithNullDevice;
+  t.standardError = $.NSFileHandle.fileHandleWithNullDevice;
+  try { t.launch; } catch (e) { return null; }
+  return t;
+}
+function notify(msg) {
+  try {
+    const sa = Application.currentApplication(); sa.includeStandardAdditions = true;
+    sa.displayNotification(msg, { withTitle: 'NTU VPN' });
+  } catch (e) {}
+}
+const app = $.NSApplication.sharedApplication;
+const item = $.NSStatusBar.systemStatusBar.statusItemWithLength(-1);
+item.autosaveName = 'ntuvpn';
+item.visible = true;
+const img = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription('lock.shield.fill', 'NTU VPN');
+img.template = true;
+item.button.image = img;
+item.button.imagePosition = $.NSImageLeading;
+item.button.title = ' NTU';
+const SERVERS = [['lab-1', '10.0.0.1'], ['lab-2', '10.0.0.2']];
+let localSince = null, onTask = null, offTask = null, userCancelled = false, lastFailed = null; // null | 'fail' | 'setup'
+function setIcon(name){ const i=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription(name,'NTU VPN'); i.template=true; item.button.image=i; }
+
+ObjC.registerSubclass({
+  name: 'VPNBarCtl',
+  methods: {
+    'tick:': { types: ['void', ['id']], implementation: function () { refresh(); } },
+    'connect:': { types: ['void', ['id']], implementation: function () {
+      if (onTask || offTask) return;
+      lastFailed = null; userCancelled = false;
+      onTask = bg('on'); refresh(); } },
+    'disconnect:': { types: ['void', ['id']], implementation: function () {
+      if (offTask) return;
+      if (onTask) userCancelled = true;
+      offTask = bg('off'); refresh(); } },
+    'showLog:': { types: ['void', ['id']], implementation: function () {
+      $.NSWorkspace.sharedWorkspace.openFile($(LOG)); } },
+    'openURL:': { types: ['void', ['id']], implementation: function (sender) {
+      $.NSWorkspace.sharedWorkspace.openURL($.NSURL.URLWithString(sender.representedObject)); } },
+    'quit:': { types: ['void', ['id']], implementation: function () { app.terminate(null); } },
+  }
+});
+const ctl = $.VPNBarCtl.alloc.init;
+function add(m, title, sel, key) {
+  const i = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(title, sel, key || '');
+  if (sel) i.target = ctl; else i.enabled = false;
+  m.addItem(i);
+}
+function refresh() {
+  const lines = sh('status').split('\n');
+  const first = lines[0] || '';
+  const up = first.indexOf('Connected.') === 0;
+  const scriptConnecting = first.indexOf('Connecting.') === 0;
+  let sinceMs = null;
+  lines.forEach(l => { const mm = /^since=(\d+)/.exec(l); if (mm) sinceMs = parseInt(mm[1], 10) * 1000; });
+
+  if (offTask && !offTask.isRunning) offTask = null;
+  if (onTask && !onTask.isRunning) {
+    const rc = onTask.terminationStatus;
+    if (rc !== 0 && !userCancelled && !up) {
+      lastFailed = rc === 3 ? 'setup' : 'fail';
+      notify(rc === 3 ? 'Setup needed — run: ntu-vpn.sh harden' : 'Connect failed — see log');
+    }
+    onTask = null; userCancelled = false;
+  }
+  const connecting = !up && (onTask !== null || scriptConnecting);
+  const disconnecting = offTask !== null;
+
+  if (up && !localSince) localSince = Date.now();
+  if (!up) localSince = null;
+  const since = sinceMs || localSince;
+
+  setIcon(up ? 'lock.shield.fill' : (connecting || disconnecting) ? 'shield.lefthalf.filled' : 'shield.slash');
+  item.button.title = up ? ' NTU' : (connecting || disconnecting) ? ' …' : '';
+  const m = $.NSMenu.alloc.init;
+  m.autoenablesItems = false;
+  if (disconnecting) {
+    add(m, 'NTU VPN — Disconnecting…', null);
+  } else if (up) {
+    const mins = Math.max(0, Math.floor((Date.now() - since) / 60000));
+    add(m, 'NTU VPN — Connected' + (mins < 1 ? ' (just now)' : ` (${Math.floor(mins/60)}h ${mins%60}m)`), null);
+    m.addItem($.NSMenuItem.separatorItem);
+    add(m, 'Disconnect', 'disconnect:', 'd');
+  } else if (connecting) {
+    add(m, 'NTU VPN — Connecting…', null);
+    m.addItem($.NSMenuItem.separatorItem);
+    add(m, 'Cancel', 'disconnect:', 'd');
+  } else {
+    add(m, 'NTU VPN — Not connected', null);
+    if (lastFailed === 'fail') add(m, 'Last connect failed — Show Log', 'showLog:');
+    else if (lastFailed === 'setup') add(m, 'Setup needed — run: ntu-vpn.sh harden', 'showLog:');
+    m.addItem($.NSMenuItem.separatorItem);
+    add(m, 'Connect', 'connect:', 'c');
+  }
+  m.addItem($.NSMenuItem.separatorItem);
+  SERVERS.forEach(([name, ip]) => {
+    const parent = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(name + '  (' + ip + ')', null, '');
+    const img = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription('server.rack', name);
+    if (!img.isNil()) parent.image = img;
+    const sub = $.NSMenu.alloc.init; sub.autoenablesItems = false;
+    [['Open in Terminal', 'ssh://<user>@' + ip], ['Open in VS Code', 'vscode://vscode-remote/ssh-remote+' + ip + '/home/<user>']].forEach(([t, u]) => {
+      const i = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(t, 'openURL:', '');
+      i.target = ctl; i.representedObject = $(u); i.enabled = up; sub.addItem(i);
+    });
+    parent.submenu = sub; m.addItem(parent);
+  });
+  m.addItem($.NSMenuItem.separatorItem);
+  add(m, 'Show Log', 'showLog:', 'l');
+  m.addItem($.NSMenuItem.separatorItem);
+  add(m, 'Quit Menu Icon', 'quit:', 'q');
+  item.menu = m;
+}
+refresh();
+$.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(3, ctl, 'tick:', null, true);
