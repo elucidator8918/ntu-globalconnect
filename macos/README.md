@@ -94,6 +94,13 @@ Add it under **System Settings → General → Login Items → Open at Login** s
 Every state also has **Show Log**, server shortcuts (from `~/.ntu-vpn/servers.json`, opened in Terminal or VS Code,
 enabled while connected) and **Quit**. A failed connect shows **Last connect failed — Show Log** and a notification.
 
+**Auto-reconnect:** NTU ends every VPN session after **5 hours** (and after about 60 minutes idle); the gateway
+doesn't allow extending it. As long as the menu app is running, it reconnects by itself, usually within about
+15 seconds, and posts a notification. It only does this while you *want* the VPN: `on`/**Connect** creates
+`~/.ntu-vpn/want-up`, and `off`/**Disconnect** deletes it, so a disconnect you asked for is never undone.
+Failed reconnects back off (retry after 30 s, then 2 min) and pause after 3 failures in a row, so wrong
+credentials can't hammer Microsoft's login; click **Connect** to try again.
+
 **Server shortcuts** are optional. Create `~/.ntu-vpn/servers.json` (it stays out of the repo):
 
 ```json
@@ -133,4 +140,5 @@ menubar/applet.js   menu bar app (JavaScript for Automation), built into "NTU VP
 - No secrets are in this repo. Everything sensitive is in the Keychain or `~/.ntu-vpn/` (mode 700).
 - The passwordless sudo rule only allows a root-owned gpclient matching a pinned SHA-256, with fixed arguments.
 - Only one connect can run at a time (a lock in `~/.ntu-vpn/run.lock`).
+- Auto-reconnect pauses after 3 failed tries in a row, so a wrong password can't trigger an account lockout.
 - Connection status comes from gpclient's own lock file (`/var/run/gpclient.lock`), not from the log.

@@ -99,6 +99,13 @@ has server shortcuts (enabled while connected), **Show Log** and **Quit**. A fai
 | `./ntu-vpn.sh harden` | re-pin the sudo rule | 0 |
 | `HEADFUL=1 ./ntu-vpn.sh on` | show the browser to watch the login | |
 
+**Auto-reconnect:** NTU ends every VPN session after **5 hours** (and after about 60 minutes idle); the gateway
+doesn't allow extending it. As long as the tray app is running, it reconnects by itself, usually within about
+15 seconds, and posts a notification. It only does this while you *want* the VPN: `on`/**Connect** creates
+`~/.ntu-vpn/want-up`, and `off`/**Disconnect** deletes it, so a disconnect you asked for is never undone.
+Failed reconnects back off (retry after 30 s, then 2 min) and pause after 3 failures in a row, so wrong
+credentials can't hammer Microsoft's login; click **Connect** to try again.
+
 **Server shortcuts** are optional. Create `~/.ntu-vpn/servers.json` (it stays out of the repo):
 
 ```json
@@ -134,6 +141,7 @@ tray/ntu-vpn-tray.desktop  autostart template
 - The sudo rule allows only `/usr/bin/gpclient` matching a pinned SHA-256, with fixed arguments. `harden` refuses if
   the binary, a parent folder or a loaded library is not root-owned or is group/other-writable.
 - One connect at a time (`~/.ntu-vpn/run.lock`, with stale-lock takeover).
+- Auto-reconnect pauses after 3 failed tries in a row, so a wrong password can't trigger an account lockout.
 - Status comes from gpclient's lock file (`/var/run/gpclient.lock`) and a live pid, not from old log lines.
 
 ## Untested on real Ubuntu yet — test checklist
@@ -149,6 +157,7 @@ Run all of these on 22.04 and 24.04 (x86_64, and arm64 if you can):
 - [ ] `status` with no VPN prints `Not connected.`, exit 1, no stray processes.
 - [ ] `on`, then poll `status`: `Connecting.` (exit 2) until really up, then `Connected.` plus `since=`.
 - [ ] a second `on` while connecting prints `Already connecting.` and starts no second client.
+- [ ] auto-reconnect: with the tray running, `sudo -n /usr/bin/gpclient disconnect` (drops the tunnel but keeps `want-up`) → tray reconnects within ~15 s with a notification; `./ntu-vpn.sh off` → stays disconnected
 - [ ] `off` while connecting cancels: no gpclient, sudo, Chromium, worker or `run.lock` left; `Not connected.`
 - [ ] a real connect reaches an NTU-internal host you use (e.g. `nc -vz <host> 22`).
 - [ ] `off` when connected takes about 1 s and the `tun` interface goes away (`ip link`).

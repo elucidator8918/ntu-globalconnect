@@ -38,6 +38,10 @@ SCRIPT = os.path.normpath(os.path.join(HERE, "..", "ntu-vpn.sh"))
 STATE = os.path.expanduser("~/.ntu-vpn")
 LOG = os.path.join(STATE, "vpn.log")
 SERVERS = os.path.join(STATE, "servers.json")
+WANT = os.path.join(STATE, "want-up")  # created by 'on', removed by 'off'
+# Auto-reconnect: NTU ends every session after 5 h (and ~60 min idle). If want-up exists and the
+# VPN is down, reconnect; back off after failures and pause after 3 in a row (never hammer the login).
+BACKOFF_S = [0, 30, 120]
 POLL_S = 3
 STATUS_TIMEOUT_S = 5
 
@@ -148,6 +152,8 @@ class Tray:
         self.state, self.since, self.local_since = "down", None, None
         self.polling = False
         self.servers_key = None
+        self.auto_fails, self.next_auto_at = 0, 0.0
+        self.auto_attempt, self.auto_paused, self.was_up = False, False, False
 
         self.ind = AppIndicator.Indicator.new(
             "ntu-vpn", ICON_DOWN, AppIndicator.IndicatorCategory.SYSTEM_SERVICES)
@@ -227,6 +233,7 @@ class Tray:
         if self.on_proc or self.off_proc:
             return
         self.last_failed, self.user_cancelled = None, False
+        self.auto_paused, self.auto_fails, self.auto_attempt = False, 0, False
         self.on_proc = spawn(run_script("on"))
         if not self.on_proc:
             self.last_failed = "fail"
@@ -270,9 +277,29 @@ class Tray:
             rc = self.on_proc.returncode
             if rc != 0 and not self.user_cancelled and not up:
                 self.last_failed = "setup" if rc == 3 else "fail"
-                notify("Setup needed — run: ntu-vpn.sh harden" if rc == 3
-                       else "Connect failed — see log")
-            self.on_proc, self.user_cancelled = None, False
+                if self.auto_attempt:
+                    self.auto_fails += 1
+                    if rc == 3 or self.auto_fails >= len(BACKOFF_S):
+                        self.auto_paused = True
+                        notify("Setup needed — run: ntu-vpn.sh harden" if rc == 3 else
+                               f"Auto-reconnect paused after {self.auto_fails} failed tries — see log")
+                    else:
+                        self.next_auto_at = time.time() + BACKOFF_S[self.auto_fails]
+                else:
+                    notify("Setup needed — run: ntu-vpn.sh harden" if rc == 3
+                           else "Connect failed — see log")
+            self.on_proc, self.user_cancelled, self.auto_attempt = None, False, False
+        if up:
+            self.auto_fails, self.auto_paused, self.last_failed = 0, False, None
+        if (not up and self.state != "connecting" and not self.on_proc and not self.off_proc
+                and not self.auto_paused and os.path.exists(WANT) and time.time() >= self.next_auto_at):
+            proc = spawn(run_script("on"))
+            if proc:
+                if self.auto_fails == 0:
+                    notify("VPN dropped (session limit or network) — reconnecting…" if self.was_up
+                           else "Reconnecting NTU VPN…")
+                self.on_proc, self.auto_attempt, self.last_failed = proc, True, None
+        self.was_up = up
         if up and not self.local_since:
             self.local_since = time.time()
         if not up:

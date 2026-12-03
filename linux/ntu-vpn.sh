@@ -65,6 +65,7 @@ norm_totp() { tr -d ' \t\r\n-' | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z2-7='; 
 
 GPLOCK="/var/run/gpclient.lock"           # written by gpclient once the tunnel is up
 RUNLOCK="$DIR/run.lock"                   # our own connect lock (mkdir = atomic)
+WANT="$DIR/want-up"                       # exists = user wants the VPN up (tray auto-reconnects)
 pid_alive() { case "${1:-}" in ''|*[!0-9]*) return 1;; esac; ps -p "$1" >/dev/null 2>&1; }
 vpn_up() {
   pgrep -f "gpclient connect" >/dev/null 2>&1 || return 1
@@ -358,6 +359,7 @@ EOF
 
 # ---------- commands ----------
 cmd_on() {
+  touch "$WANT"
   [ -x "$VENV/bin/python" ] || die "Browser env missing. Run: $SELF setup"
   command -v secret-tool >/dev/null || die "secret-tool missing. Run: $SELF setup"
   kc_has email || die "No saved login in the keyring. Run: $SELF setup"
@@ -391,6 +393,7 @@ cmd_on() {
   { echo "Failed to connect. Last log lines:"; tail -n 25 "$LOG"; } >&2; return 1
 }
 cmd_off() {
+  rm -f "$WANT"   # explicit disconnect: stop auto-reconnect
   local gp pid cmd p i; gp="$(find_gpclient)" || true
   # (a) tear down an established tunnel
   if [ -n "${gp:-}" ] && { [ -e "$GPLOCK" ] || vpn_up; }; then

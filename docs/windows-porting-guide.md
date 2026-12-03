@@ -27,6 +27,10 @@ move to a `shared/` folder later, but only in agreement with the macOS owner. Co
    setup or privilege shows "Setup needed".
 7. **Secrets** never appear in files, logs, command lines or child-process environments (details in §6).
 8. The tray app starts at login and survives the VPN client being updated (or tells the user what to re-run).
+9. **Auto-reconnect:** when the session ends (5 h limit, idle timeout, network change) and the user still wants
+   the VPN, the tray reconnects by itself (about 15 s gap) with a notification. An explicit Disconnect is never
+   undone. Failed retries back off (0 s, 30 s, 2 min) and pause after 3 failures in a row (exit code 3 pauses at
+   once), so wrong credentials can't lock the account. A manual Connect resets the counter.
 
 ## 2. How NTU's VPN login works (platform-independent facts)
 
@@ -36,8 +40,8 @@ move to a `shared/` folder later, but only in agreement with the macOS owner. Co
   you add a standard **TOTP** authenticator instead (see §4). That is what makes headless login possible.
 - When SAML finishes, the portal sends the browser to a **`globalprotectcallback:...`** URL. That URL is the
   credential the VPN client needs. Capturing it and handing it to the client is the core of the whole trick.
-- Gateway sessions last about **5 hours**, with an idle timeout of about **60 minutes**. There is no
-  auto-reconnect today; that would be a nice extra.
+- Gateway sessions last about **5 hours** (`allow_extend_session=false`, so they can't be extended), with an idle
+  timeout of about **60 minutes**. Both macOS and Linux therefore **auto-reconnect** (see §1 item 9 and §8).
 
 ## 3. The macOS architecture you are porting
 
@@ -192,6 +196,11 @@ The tray app relies only on this contract:
 
 Credential names: service `ntu-vpn`, accounts `email`, `password`, `totp`.
 
+**Intent marker (auto-reconnect):** `on` creates `<state dir>/want-up` before doing anything else; `off` deletes it
+first. The tray reconnects only when the marker exists, status is `Not connected.`, and no on/off is running.
+Keeping the intent in the script (not the tray) means a disconnect from the terminal is respected too.
+Reference: `want-up` handling in `macos/ntu-vpn.sh` and the `BACKOFF_MS` block in `macos/menubar/applet.js`.
+
 Tray menu (mirror the macOS one):
 - a state header (with duration when connected)
 - Connect / Cancel / Disconnect
@@ -230,6 +239,8 @@ Playwright, keyring, pyotp and pystray are all pip packages, and subprocess pipe
 - [ ] secrets: during a connect, check process command lines (`Get-CimInstance Win32_Process | select CommandLine`)
       and the log for the password, TOTP secret and codes. None should appear.
 - [ ] the tray survives a reboot (autostart), and the icon state matches `status`
+- [ ] auto-reconnect: with the tray running, drop the tunnel without `off` (stop the client directly) → it
+      reconnects within ~15 s and notifies; after `off` it stays down; with a wrong password it pauses after 3 tries
 - [ ] after a client update, connecting says "Setup needed" (or still works if you designed it to)
 
 ## 11. Open questions for the Windows developer

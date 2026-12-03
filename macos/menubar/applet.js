@@ -50,6 +50,13 @@ function loadServers() {
     return Array.isArray(list) ? list.filter(s => s && s.host).map(s => [s.name || s.host, s.host, s.user || '']) : [];
   } catch (e) { return []; }
 }
+const WANT = HOME + '/.ntu-vpn/want-up';
+function wantUp() { return $.NSFileManager.defaultManager.fileExistsAtPath(WANT); }
+// Auto-reconnect: NTU ends every session after 5 h (and ~60 min idle). If the user still wants the VPN
+// (want-up exists, removed only by 'off') and it dropped, reconnect. Back off after failures and pause
+// after 3 in a row so wrong credentials never hammer Microsoft's login.
+const BACKOFF_MS = [0, 30000, 120000];
+let autoFails = 0, nextAutoAt = 0, autoAttempt = false, autoPaused = false, wasUp = false;
 let localSince = null, onTask = null, offTask = null, userCancelled = false, lastFailed = null; // null | 'fail' | 'setup'
 function setIcon(name){ const i=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription(name,'NTU VPN'); i.template=true; item.button.image=i; }
 
@@ -59,7 +66,7 @@ ObjC.registerSubclass({
     'tick:': { types: ['void', ['id']], implementation: function () { refresh(); } },
     'connect:': { types: ['void', ['id']], implementation: function () {
       if (onTask || offTask) return;
-      lastFailed = null; userCancelled = false;
+      lastFailed = null; userCancelled = false; autoPaused = false; autoFails = 0; autoAttempt = false;
       onTask = bg('on'); refresh(); } },
     'disconnect:': { types: ['void', ['id']], implementation: function () {
       if (offTask) return;
@@ -91,10 +98,24 @@ function refresh() {
     const rc = onTask.terminationStatus;
     if (rc !== 0 && !userCancelled && !up) {
       lastFailed = rc === 3 ? 'setup' : 'fail';
-      notify(rc === 3 ? 'Setup needed — run: ntu-vpn.sh harden' : 'Connect failed — see log');
+      if (autoAttempt) {
+        autoFails++;
+        if (rc === 3 || autoFails >= BACKOFF_MS.length) {
+          autoPaused = true;
+          notify(rc === 3 ? 'Setup needed — run: ntu-vpn.sh harden' : 'Auto-reconnect paused after ' + autoFails + ' failed tries — see log');
+        } else nextAutoAt = Date.now() + BACKOFF_MS[autoFails];
+      } else {
+        notify(rc === 3 ? 'Setup needed — run: ntu-vpn.sh harden' : 'Connect failed — see log');
+      }
     }
-    onTask = null; userCancelled = false;
+    onTask = null; userCancelled = false; autoAttempt = false;
   }
+  if (up) { autoFails = 0; autoPaused = false; lastFailed = null; }
+  if (!up && !scriptConnecting && !onTask && !offTask && !autoPaused && wantUp() && Date.now() >= nextAutoAt) {
+    if (autoFails === 0) notify(wasUp ? 'VPN dropped (session limit or network) — reconnecting…' : 'Reconnecting NTU VPN…');
+    autoAttempt = true; lastFailed = null; onTask = bg('on');
+  }
+  wasUp = up;
   const connecting = !up && (onTask !== null || scriptConnecting);
   const disconnecting = offTask !== null;
 
