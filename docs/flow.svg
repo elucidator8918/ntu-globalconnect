@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" width="900" height="520" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <style>
+    .card { fill: #1e293b; stroke: #334155; stroke-width: 2; animation: lit 14s infinite; }
+    .t { fill: #f1f5f9; font-size: 15px; font-weight: 600; }
+    .s { fill: #94a3b8; font-size: 12px; }
+    .n { fill: #38bdf8; font-size: 12px; font-weight: 700; }
+    .wire { fill: none; stroke: #334155; stroke-width: 3; stroke-dasharray: 6 6; animation: flow 1s linear infinite; }
+    .c2 { animation-delay: 2s; } .c3 { animation-delay: 4s; } .c4 { animation-delay: 6s; }
+    .c5 { animation-delay: 8s; } .c6 { animation-delay: 10s; } .c7 { animation-delay: 12s; }
+    .c7 { animation-name: litg; }
+    @keyframes lit  { 0% { stroke: #38bdf8; fill: #0c4a6e; } 13% { stroke: #38bdf8; fill: #0c4a6e; } 16%,100% { stroke: #334155; fill: #1e293b; } }
+    @keyframes litg { 0% { stroke: #22c55e; fill: #14532d; } 13% { stroke: #22c55e; fill: #14532d; } 16%,100% { stroke: #334155; fill: #1e293b; } }
+    @keyframes flow { to { stroke-dashoffset: -12; } }
+    @keyframes pulse { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+    .kc { animation: pulse 2s ease-in-out infinite; }
+  </style>
+  <rect width="900" height="520" rx="16" fill="#0f172a"/>
+  <text x="30" y="34" fill="#f1f5f9" font-size="18" font-weight="700">How a connect works</text>
+  <text x="870" y="34" text-anchor="end" class="s">about 15 seconds, no phone needed</text>
+
+  <path class="wire" d="M150 70 H750 V225 H150 V380"/>
+
+  <!-- row 1 -->
+  <rect class="card" x="30" y="70" width="240" height="90" rx="12"/>
+  <text x="48" y="96" class="n">1</text><text x="66" y="96" class="t">You click Connect</text>
+  <text x="48" y="118" class="s">menu bar shield, or</text><text x="48" y="136" class="s">ntu-vpn.sh on</text>
+
+  <rect class="card c2" x="330" y="70" width="240" height="90" rx="12"/>
+  <text x="348" y="96" class="n">2</text><text x="366" y="96" class="t">Script takes the lock</text>
+  <text x="348" y="118" class="s">only one connect at a time;</text><text x="348" y="136" class="s">starts a background worker</text>
+
+  <rect class="card c3" x="630" y="70" width="240" height="90" rx="12"/>
+  <text x="648" y="96" class="n">3</text><text x="666" y="96" class="t">gpclient asks to log in</text>
+  <text x="648" y="118" class="s">root-owned copy via sudo;</text><text x="648" y="136" class="s">prints a Microsoft login URL</text>
+
+  <!-- row 2 (right to left) -->
+  <rect class="card c4" x="630" y="225" width="240" height="90" rx="12"/>
+  <text x="648" y="251" class="n">4</text><text x="666" y="251" class="t">Hidden browser signs in</text>
+  <text x="648" y="273" class="s">Chromium (Playwright) types</text><text x="648" y="291" class="s">your email + password</text>
+
+  <rect class="card c5" x="330" y="225" width="240" height="90" rx="12"/>
+  <text x="348" y="251" class="n">5</text><text x="366" y="251" class="t">6-digit code generated</text>
+  <text x="348" y="273" class="s">oathtool turns the saved secret</text><text x="348" y="291" class="s">into the current code</text>
+
+  <rect class="card c6" x="30" y="225" width="240" height="90" rx="12"/>
+  <text x="48" y="251" class="n">6</text><text x="66" y="251" class="t">Callback handed back</text>
+  <text x="48" y="273" class="s">globalprotectcallback: URL</text><text x="48" y="291" class="s">goes to gpclient via a pipe</text>
+
+  <!-- row 3 -->
+  <rect class="card c7" x="30" y="380" width="240" height="90" rx="12"/>
+  <text x="48" y="406" class="n" fill="#22c55e">7</text><text x="66" y="406" class="t">Tunnel up</text>
+  <text x="48" y="428" class="s">lock file written; menu icon</text><text x="48" y="446" class="s">turns into a filled shield</text>
+
+  <!-- keychain side panel -->
+  <g class="kc">
+    <rect x="330" y="380" width="540" height="90" rx="12" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="5 5"/>
+    <text x="350" y="406" fill="#c4b5fd" font-size="15" font-weight="600">macOS Keychain (service "ntu-vpn")</text>
+    <text x="350" y="428" class="s">email · password · authenticator secret — read only at login time,</text>
+    <text x="350" y="446" class="s">never written to disk, logs or process arguments</text>
+  </g>
+  <path d="M450 380 V315 M720 380 V315" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4 4" fill="none" opacity=".7"/>
+
+  <!-- moving token -->
+  <circle r="9" fill="#38bdf8">
+    <animateMotion dur="14s" repeatCount="indefinite" calcMode="linear"
+      path="M150 70 H750 V225 H150 V380"
+      keyTimes="0;0.1429;0.2857;0.4286;0.5714;0.7143;0.8571;1"
+      keyPoints="0;0.1987;0.3974;0.5;0.6987;0.8974;1;1"/>
+    <animate attributeName="fill" dur="14s" repeatCount="indefinite"
+      values="#38bdf8;#38bdf8;#22c55e;#22c55e" keyTimes="0;0.84;0.86;1"/>
+  </circle>
+</svg>

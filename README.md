@@ -1,23 +1,128 @@
-# auto-login — NTU VPN, hands-free
+# auto-ntu-login
 
-## Use
-- Menu bar shield icon (`menubar/NTU VPN.app`, starts at login):
-  Connect / Cancel / Disconnect, Show Log, and Terminal / VS Code shortcuts for
-  lab-1 (10.0.0.1) and lab-2 (10.0.0.2).
-- Terminal: `./ntu-vpn.sh on | off | status | log`
+Connect to the NTU student VPN on a Mac with one click: no GlobalProtect app, no phone, no typing codes.
+A menu bar shield shows whether you're connected and has shortcuts to the lab servers.
+
+![How a connect works](docs/flow.svg)
+
+## How it works
+
+NTU's VPN (GlobalProtect, `vpngate-student.ntu.edu.sg`) signs you in through Microsoft with
+**email + password + a 6-digit authenticator code**. This project does each of those steps for you:
+
+| Step | What does it | Notes |
+|---|---|---|
+| VPN client | [`gpclient`](https://github.com/yuezk/GlobalProtect-openconnect) (open-source GlobalProtect client) | Run in "manual browser" mode: it prints a login URL and waits for the result. |
+| Login page | Headless Chromium driven by Playwright | Fills email and password, picks "use a verification code" instead of phone approval, ticks "stay signed in". |
+| 6-digit code | `oathtool` | Generates the same code your Authenticator app would, from the saved secret key. |
+| Secrets | macOS Keychain (service `ntu-vpn`) | Email, password and authenticator secret. Never stored in files, logs or process arguments. |
+| Hand-back | A named pipe | The browser catches the `globalprotectcallback:` URL and passes it to gpclient, which brings the tunnel up. |
+| Admin rights | A narrow sudo rule | Only a root-owned copy of gpclient, pinned by checksum, with the exact connect/disconnect arguments, runs without a password. |
+
+## How the authenticator code works on the Mac
+
+Microsoft's authenticator codes are standard **TOTP** codes: a secret key plus the current time gives a new
+6-digit code every 30 seconds. Any app that knows the secret produces the same codes as Microsoft Authenticator.
+So instead of a phone, the Mac holds the secret:
+
+1. **Get the secret key from Microsoft.** Sign in at <https://mysignins.microsoft.com/security-info> →
+   **Add sign-in method** → **Authenticator app** → **I want to use a different authenticator app** → **Next** →
+   **Can't scan image?** Microsoft shows a **Secret key** (letters and digits). Copy it.
+   Keep that page open; you'll need it in step 3.
+2. **Save it in the Keychain.** `./ntu-vpn.sh setup` asks for it (hidden input) and stores it with `security`
+   under service `ntu-vpn`, account `totp`. The key is sent to `security` on stdin, so it never appears in `ps`.
+3. **Prove it works.** Setup prints the current 6-digit code. Type it into the Microsoft page from step 1 and
+   finish. Microsoft now accepts codes from the Mac.
+4. **At every login**, the script reads the secret from the Keychain and pipes it to `oathtool --totp -b -`,
+   which prints the current code. The browser types it into Microsoft's "Enter code" box.
+
+To check a code by hand at any time:
+
+```sh
+security find-generic-password -s ntu-vpn -a totp -w | oathtool --totp -b -
+```
+
+> The secret key is as powerful as your phone's authenticator. It lives only in your login Keychain,
+> which is locked when you're logged out. Don't paste it anywhere else.
+
+## Setup (once)
+
+Requirements: Apple silicon Mac, macOS 13+, [Homebrew](https://brew.sh), Python 3.
+
+```sh
+git clone https://github.com/<you>/auto-ntu-login.git ~/auto-login
+cd ~/auto-login
+./ntu-vpn.sh setup
+```
+
+`setup` will:
+
+1. Install GP Connect (provides `gpclient`) and `oath-toolkit` with Homebrew.
+2. Create a Python environment in `~/.ntu-vpn/venv` with Playwright and Chromium.
+3. Ask for your NTU email, password (macOS `security` prompts twice) and the authenticator secret (see above),
+   then print a test code.
+4. Run `harden`: copy gpclient to `/usr/local/libexec/ntu-vpn/` (owned by root) and install the sudo rule in
+   `/etc/sudoers.d/ntu-vpn`. This asks for your Mac admin password.
+
+Then build the menu bar app and start it at login:
+
+```sh
+cd menubar
+osacompile -l JavaScript -o "NTU VPN.app" applet.js
+/usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "NTU VPN.app/Contents/Info.plist"
+codesign --force -s - "NTU VPN.app"
+open "NTU VPN.app"
+```
+
+Add it under **System Settings → General → Login Items → Open at Login** so it starts automatically.
+
+> The menu app calls `~/auto-login/ntu-vpn.sh`. If you clone somewhere else, change `SCRIPT` at the top of
+> `menubar/applet.js` and rebuild.
+
+## Daily use
+
+**Menu bar** (the shield icon):
+
+| Icon | Meaning | Menu |
+|---|---|---|
+| Shield with a slash | Not connected | **Connect** |
+| Half-filled shield + "…" | Connecting (about 15 s) | **Cancel** |
+| Filled lock-shield + "NTU" | Connected | time connected, **Disconnect** |
+
+Every state also has **Show Log**, server shortcuts (open lab-1 / lab-2 in Terminal or VS Code,
+enabled while connected) and **Quit**. A failed connect shows **Last connect failed — Show Log** and a notification.
+
+**Terminal:**
+
+```sh
+./ntu-vpn.sh on       # connect (returns when the tunnel is up)
+./ntu-vpn.sh off      # disconnect, or cancel a connect in progress
+./ntu-vpn.sh status   # Connected. / Connecting. / Not connected.  (exit 0 / 2 / 1)
+./ntu-vpn.sh log      # last 40 log lines
+HEADFUL=1 ./ntu-vpn.sh on   # show the browser to watch the login
+```
+
+## Maintenance
+
+- **After a GP Connect update** (Homebrew or its own updater), run `./ntu-vpn.sh harden` again. Until you do,
+  the checksum pin doesn't match and connecting fails with "Setup needed".
+- **Changed your NTU password or authenticator?** Run `./ntu-vpn.sh setup --reset`.
+- **Login stuck?** Run `./ntu-vpn.sh log`. A screenshot of the last page is saved as `~/.ntu-vpn/login-failed.png`.
+- **Icon missing from the menu bar?** On a full menu bar macOS hides extra icons. Remove one, or check
+  System Settings → Menu Bar.
 
 ## Files
-- `ntu-vpn.sh` — the VPN script (gpclient + headless browser login; credentials in Keychain).
-- `./ntu-vpn.sh harden` — installs a root-owned copy of gpclient and a pinned sudo rule.
-  **Re-run after every GP Connect update** (otherwise connecting shows "Setup needed").
-- `menubar/applet.js` — menu bar app source. Rebuild:
-  `cd menubar && osacompile -l JavaScript -o "NTU VPN.app" applet.js && codesign --force -s - "NTU VPN.app"`
-  (then make sure Info.plist still has `LSUIElement = true`).
-- State lives in `~/.ntu-vpn/` (log, browser cookies, Python venv).
 
-## Still open (optional)
-- Add passphrases to SSH keys (stored in Keychain, so no prompts):
-  `ssh-keygen -p -f ~/.ssh/id_ed25519 && ssh-add --apple-use-keychain ~/.ssh/id_ed25519`
-  (same for `~/.ssh/id_rsa`, or delete it if unused).
-- Update Command Line Tools when there's disk space (fixes brew build errors and swiftc).
-- Consider changing your NTU password (it was briefly visible in process lists before the fixes).
+```
+ntu-vpn.sh          setup | harden | on | off | status | log
+menubar/applet.js   menu bar app (JavaScript for Automation), built into "NTU VPN.app"
+docs/flow.svg       the diagram above
+~/.ntu-vpn/         log, Microsoft cookies (browser-state.json), Python venv — never commit this
+```
+
+## Security notes
+
+- No secrets are in this repo. Everything sensitive is in the Keychain or `~/.ntu-vpn/` (mode 700).
+- The passwordless sudo rule only allows a root-owned gpclient matching a pinned SHA-256, with fixed arguments.
+- Only one connect can run at a time (a lock in `~/.ntu-vpn/run.lock`).
+- Connection status comes from gpclient's own lock file (`/var/run/gpclient.lock`), not from the log.
