@@ -91,8 +91,14 @@ Add it under **System Settings → General → Login Items → Open at Login** s
 | Half-filled shield + "…" | Connecting (about 15 s) | **Cancel** |
 | Filled lock-shield + "NTU" | Connected | time connected, **Disconnect** |
 
-Every state also has **Show Log**, server shortcuts (open lab-1 / lab-2 in Terminal or VS Code,
+Every state also has **Show Log**, server shortcuts (from `~/.ntu-vpn/servers.json`, opened in Terminal or VS Code,
 enabled while connected) and **Quit**. A failed connect shows **Last connect failed — Show Log** and a notification.
+
+**Server shortcuts** are optional. Create `~/.ntu-vpn/servers.json` (it stays out of the repo):
+
+```json
+[{"name": "lab-1", "host": "10.0.0.5", "user": "me"}]
+```
 
 **Terminal:**
 

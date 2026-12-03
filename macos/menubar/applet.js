@@ -40,7 +40,16 @@ img.template = true;
 item.button.image = img;
 item.button.imagePosition = $.NSImageLeading;
 item.button.title = ' NTU';
-const SERVERS = [['lab-1', '10.0.0.1'], ['lab-2', '10.0.0.2']];
+// Server shortcuts come from ~/.ntu-vpn/servers.json (kept out of the repo), e.g.
+//   [{"name": "lab-1", "host": "10.0.0.5", "user": "me"}]
+function loadServers() {
+  try {
+    const raw = $.NSString.stringWithContentsOfFileEncodingError(HOME + '/.ntu-vpn/servers.json', $.NSUTF8StringEncoding, null);
+    if (raw.isNil()) return [];
+    const list = JSON.parse(raw.js);
+    return Array.isArray(list) ? list.filter(s => s && s.host).map(s => [s.name || s.host, s.host, s.user || '']) : [];
+  } catch (e) { return []; }
+}
 let localSince = null, onTask = null, offTask = null, userCancelled = false, lastFailed = null; // null | 'fail' | 'setup'
 function setIcon(name){ const i=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription(name,'NTU VPN'); i.template=true; item.button.image=i; }
 
@@ -116,12 +125,13 @@ function refresh() {
     add(m, 'Connect', 'connect:', 'c');
   }
   m.addItem($.NSMenuItem.separatorItem);
-  SERVERS.forEach(([name, ip]) => {
+  const SERVERS = loadServers();
+  SERVERS.forEach(([name, ip, user]) => {
     const parent = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(name + '  (' + ip + ')', null, '');
     const img = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription('server.rack', name);
     if (!img.isNil()) parent.image = img;
     const sub = $.NSMenu.alloc.init; sub.autoenablesItems = false;
-    [['Open in Terminal', 'ssh://<user>@' + ip], ['Open in VS Code', 'vscode://vscode-remote/ssh-remote+' + ip + '/home/<user>']].forEach(([t, u]) => {
+    [['Open in Terminal', 'ssh://' + (user ? user + '@' : '') + ip], ['Open in VS Code', 'vscode://vscode-remote/ssh-remote+' + ip + (user ? '/home/' + user : '')]].forEach(([t, u]) => {
       const i = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(t, 'openURL:', '');
       i.target = ctl; i.representedObject = $(u); i.enabled = up; sub.addItem(i);
     });
