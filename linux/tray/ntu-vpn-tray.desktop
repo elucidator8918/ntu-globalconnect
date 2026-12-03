@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NTU VPN Tray
+Comment=Tray icon for the NTU GlobalProtect VPN helper
+Exec=/usr/bin/python3 @TRAY_PATH@
+Icon=network-vpn-symbolic
+Terminal=false
+NoDisplay=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5

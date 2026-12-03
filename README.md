@@ -8,12 +8,14 @@ automatically. No GlobalProtect app, no phone.
 | Platform | Status | Folder |
 |---|---|---|
 | macOS (Apple silicon) | Working: CLI + menu bar app | [`macos/`](macos/) — setup and usage in [macos/README.md](macos/README.md) |
+| Ubuntu / Linux | Written, not yet tested on real Ubuntu: CLI + tray app | [`linux/`](linux/) — setup, usage and test checklist in [linux/README.md](linux/README.md) |
 | Windows | In progress | [`windows/`](windows/) — developer brief in [docs/windows-porting-guide.md](docs/windows-porting-guide.md) |
 
 ## Layout
 
 ```
 macos/     ntu-vpn.sh (setup | harden | on | off | status | log) and menubar/ (menu bar app)
+linux/     ntu-vpn.sh (same commands) and tray/ (Ubuntu top-bar app)
 windows/   Windows port (CLAUDE.md + README; code goes here)
 docs/      diagrams and the Windows porting guide (shared)
 ```
