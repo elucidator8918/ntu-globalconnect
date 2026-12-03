@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 360" width="900" height="360" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<style>
+.card{fill:#1e293b;stroke:#334155;stroke-width:2}
+.t{fill:#f1f5f9;font-size:15px;font-weight:600} .s{fill:#94a3b8;font-size:12px}
+.m{fill:#cbd5e1;font-size:11.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.n{font-size:12px;font-weight:700}
+.wire{fill:none;stroke:#334155;stroke-width:3;stroke-dasharray:6 6;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-12}}
+@keyframes l0{0%,11.50%{stroke:#38bdf8;fill:#0c4a6e}13.50%,100%{stroke:#334155;fill:#1e293b}}
+@keyframes k0{0%{opacity:0}6%,99.00%{opacity:1}100.00%,100%{opacity:0}}
+.b0{animation:l0 16s 0s infinite} .k0{opacity:0;animation:k0 16s 0s infinite}
+@keyframes l1{0%,11.50%{stroke:#38bdf8;fill:#0c4a6e}13.50%,100%{stroke:#334155;fill:#1e293b}}
+@keyframes k1{0%{opacity:0}6%,86.50%{opacity:1}87.50%,100%{opacity:0}}
+.b1{animation:l1 16s 2s infinite} .k1{opacity:0;animation:k1 16s 2s infinite}
+@keyframes l2{0%,11.50%{stroke:#38bdf8;fill:#0c4a6e}13.50%,100%{stroke:#334155;fill:#1e293b}}
+@keyframes k2{0%{opacity:0}6%,74.00%{opacity:1}75.00%,100%{opacity:0}}
+.b2{animation:l2 16s 4s infinite} .k2{opacity:0;animation:k2 16s 4s infinite}
+@keyframes l3{0%,11.50%{stroke:#38bdf8;fill:#0c4a6e}13.50%,100%{stroke:#334155;fill:#1e293b}}
+@keyframes k3{0%{opacity:0}6%,61.50%{opacity:1}62.50%,100%{opacity:0}}
+.b3{animation:l3 16s 6s infinite} .k3{opacity:0;animation:k3 16s 6s infinite}
+@keyframes l4{0%,11.50%{stroke:#38bdf8;fill:#0c4a6e}13.50%,100%{stroke:#334155;fill:#1e293b}}
+@keyframes k4{0%{opacity:0}6%,49.00%{opacity:1}50.00%,100%{opacity:0}}
+.b4{animation:l4 16s 8s infinite} .k4{opacity:0;animation:k4 16s 8s infinite}
+@keyframes l5{0%,11.50%{stroke:#38bdf8;fill:#0c4a6e}13.50%,100%{stroke:#334155;fill:#1e293b}}
+@keyframes k5{0%{opacity:0}6%,36.50%{opacity:1}37.50%,100%{opacity:0}}
+.b5{animation:l5 16s 10s infinite} .k5{opacity:0;animation:k5 16s 10s infinite}
+@keyframes l6{0%,11.50%{stroke:#38bdf8;fill:#0c4a6e}13.50%,100%{stroke:#334155;fill:#1e293b}}
+@keyframes k6{0%{opacity:0}6%,24.00%{opacity:1}25.00%,100%{opacity:0}}
+.b6{animation:l6 16s 12s infinite} .k6{opacity:0;animation:k6 16s 12s infinite}
+@keyframes l7{0%,11.50%{stroke:#22c55e;fill:#14532d}13.50%,100%{stroke:#334155;fill:#1e293b}}
+@keyframes k7{0%{opacity:0}6%,11.50%{opacity:1}12.50%,100%{opacity:0}}
+.b7{animation:l7 16s 14s infinite} .k7{opacity:0;animation:k7 16s 14s infinite}
+</style>
+<rect width="900" height="360" rx="16" fill="#0f172a"/>
+<text x="30" y="40" fill="#f1f5f9" font-size="18" font-weight="700">Setting it up (once, about 10 minutes)</text>
+<text x="870" y="40" text-anchor="end" class="s">steps 3–5 replace the phone authenticator</text>
+<path class="wire" d="M127 70 H772 V215 H127" transform="translate(0,0)"/>
+<rect class="card b0" x="30" y="70" width="195" height="100" rx="12"/>
+<text x="46" y="98" class="n" fill="#38bdf8">1</text><text x="62" y="98" class="t">Clone the repo</text>
+<text x="46" y="122" class="m">git clone &lt;repo&gt;</text><text x="46" y="142" class="s">needs Homebrew + Python 3</text>
+<g class="k0"><circle cx="205" cy="92" r="10" fill="#38bdf8"/><path d="M200 92 l4 4 l7 -8" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>
+<rect class="card b1" x="245" y="70" width="195" height="100" rx="12"/>
+<text x="261" y="98" class="n" fill="#38bdf8">2</text><text x="277" y="98" class="t">Run setup</text>
+<text x="261" y="122" class="m">./ntu-vpn.sh setup</text><text x="261" y="142" class="s">installs gpclient, oathtool</text>
+<g class="k1"><circle cx="420" cy="92" r="10" fill="#38bdf8"/><path d="M415 92 l4 4 l7 -8" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>
+<rect class="card b2" x="460" y="70" width="195" height="100" rx="12"/>
+<text x="476" y="98" class="n" fill="#38bdf8">3</text><text x="492" y="98" class="t">Get secret key</text>
+<text x="476" y="122" class="m">mysignins.microsoft.com</text><text x="476" y="142" class="s">Can't scan image? → copy</text>
+<g class="k2"><circle cx="635" cy="92" r="10" fill="#38bdf8"/><path d="M630 92 l4 4 l7 -8" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>
+<rect class="card b3" x="675" y="70" width="195" height="100" rx="12"/>
+<text x="691" y="98" class="n" fill="#38bdf8">4</text><text x="707" y="98" class="t">Paste into setup</text>
+<text x="691" y="122" class="m">email, password, secret</text><text x="691" y="142" class="s">saved in macOS Keychain</text>
+<g class="k3"><circle cx="850" cy="92" r="10" fill="#38bdf8"/><path d="M845 92 l4 4 l7 -8" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>
+<rect class="card b4" x="675" y="215" width="195" height="100" rx="12"/>
+<text x="691" y="243" class="n" fill="#38bdf8">5</text><text x="707" y="243" class="t">Confirm the code</text>
+<text x="691" y="267" class="m">type the shown code</text><text x="691" y="287" class="s">into Microsoft's page</text>
+<g class="k4"><circle cx="850" cy="237" r="10" fill="#38bdf8"/><path d="M845 237 l4 4 l7 -8" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>
+<rect class="card b5" x="460" y="215" width="195" height="100" rx="12"/>
+<text x="476" y="243" class="n" fill="#38bdf8">6</text><text x="492" y="243" class="t">Admin password</text>
+<text x="476" y="267" class="m">ntu-vpn.sh harden</text><text x="476" y="287" class="s">root copy + sudo rule</text>
+<g class="k5"><circle cx="635" cy="237" r="10" fill="#38bdf8"/><path d="M630 237 l4 4 l7 -8" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>
+<rect class="card b6" x="245" y="215" width="195" height="100" rx="12"/>
+<text x="261" y="243" class="n" fill="#38bdf8">7</text><text x="277" y="243" class="t">Build menu app</text>
+<text x="261" y="267" class="m">osacompile applet.js</text><text x="261" y="287" class="s">add to Login Items</text>
+<g class="k6"><circle cx="420" cy="237" r="10" fill="#38bdf8"/><path d="M415 237 l4 4 l7 -8" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>
+<rect class="card b7" x="30" y="215" width="195" height="100" rx="12"/>
+<text x="46" y="243" class="n" fill="#22c55e">8</text><text x="62" y="243" class="t">Click Connect</text>
+<text x="46" y="267" class="m">shield fills in ~15 s</text><text x="46" y="287" class="s">you're done</text>
+<g class="k7"><circle cx="205" cy="237" r="10" fill="#22c55e"/><path d="M200 237 l4 4 l7 -8" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>
+<rect x="30" y="330" width="0" height="0"/>
+<text x="30" y="340" class="s">After a GP Connect update: run ./ntu-vpn.sh harden again (step 6 only).</text>
+<circle r="8" fill="#38bdf8">
+<animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" path="M127 70 H772 V215 H127"
+ keyTimes="0;0.125;0.25;0.375;0.5;0.625;0.75;0.875;1" keyPoints="0;0.1498;0.2997;0.4495;0.5505;0.7003;0.8502;1;1"/>
+<animate attributeName="fill" dur="16s" repeatCount="indefinite" values="#38bdf8;#38bdf8;#22c55e;#22c55e" keyTimes="0;0.86;0.875;1"/>
+</circle>
+</svg>

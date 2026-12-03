@@ -47,6 +47,8 @@ security find-generic-password -s ntu-vpn -a totp -w | oathtool --totp -b -
 
 ## Setup (once)
 
+![Setup steps](docs/setup.svg)
+
 Requirements: Apple silicon Mac, macOS 13+, [Homebrew](https://brew.sh), Python 3.
 
 ```sh
