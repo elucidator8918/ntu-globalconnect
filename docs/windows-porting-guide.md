@@ -195,15 +195,9 @@ Credential names: service `ntu-vpn`, accounts `email`, `password`, `totp`.
 Tray menu (mirror the macOS one):
 - a state header (with duration when connected)
 - Connect / Cancel / Disconnect
-- server shortcuts (enabled only when connected):
-
-  | Server | Address |
-  |---|---|
-  | lab-1 | 10.0.0.1 |
-  | lab-2 | 10.0.0.2 |
-
-  Each opens `ssh <user>@<ip>` in Windows Terminal, or the URL `vscode://vscode-remote/ssh-remote+<ip>/home/<user>`.
-  Make the server list and username configurable, since your friend's username differs.
+- server shortcuts (enabled only when connected), read from a user config file (name, host, username):
+  each opens `ssh <user>@<host>` in Windows Terminal, or the URL
+  `vscode://vscode-remote/ssh-remote+<host>/home/<user>`. Don't hardcode any servers.
 - Show Log
 - Quit
 
@@ -228,7 +222,7 @@ Playwright, keyring, pyotp and pystray are all pip packages, and subprocess pipe
 - [ ] `on`, then poll `status`: `Connecting.` (exit 2) until really up, then `Connected.` plus `since=`
 - [ ] a second `on` while connecting prints `Already connecting.` and starts no second client
 - [ ] `off` while connecting cancels: no client, browser, worker or lock left; `Not connected.`
-- [ ] a real connect reaches an NTU host (e.g. `ssh` to 10.0.0.1, or `Test-NetConnection 10.0.0.1 -Port 22`)
+- [ ] a real connect reaches an NTU host (e.g. `Test-NetConnection <an NTU-internal host you use> -Port 22`)
 - [ ] `off` when connected takes about 1 s, and the adapter or route goes away
 - [ ] a wrong password or secret produces a visible failure, a screenshot, the tray "Last connect failed" item and a toast
 - [ ] elevation: the user-level process cannot make the elevated side run a different binary or arguments; the
