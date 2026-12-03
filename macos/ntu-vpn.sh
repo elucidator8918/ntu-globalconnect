@@ -341,7 +341,7 @@ cmd_harden() {
 
   tmp="$(mktemp)"
   cat >"$tmp" <<EOF
-# Managed by ~/auto-login/ntu-vpn.sh harden — re-run it after GP Connect upgrades.
+# Managed by ~/auto-login/macos/ntu-vpn.sh harden — re-run it after GP Connect upgrades.
 $USER_NAME ALL=(root) NOPASSWD: sha256:$digest $ROOT_GP connect $PORTAL --browser manual --auto-gateway --cookie-cache
 $USER_NAME ALL=(root) NOPASSWD: sha256:$digest $ROOT_GP disconnect
 EOF
@@ -361,7 +361,7 @@ cmd_on() {
   kc_get email >/dev/null || die "No saved login in Keychain. Run: $SELF setup"
   local gp; gp="$(find_gpclient)" || die "gpclient missing. Run: $SELF setup"
   if ! sudo -n -l "$gp" connect "$PORTAL" --browser manual --auto-gateway --cookie-cache >/dev/null 2>&1; then
-    echo "ERROR: No passwordless sudo for $gp (or outdated rule). Run: ~/auto-login/ntu-vpn.sh harden" >&2
+    echo "ERROR: No passwordless sudo for $gp (or outdated rule). Run: ~/auto-login/macos/ntu-vpn.sh harden" >&2
     exit 3
   fi
   if [ "$gp" = "$ROOT_GP" ]; then

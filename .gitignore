@@ -1,3 +1,7 @@
-menubar/NTU VPN.app/
+macos/menubar/NTU VPN.app/
 .DS_Store
 *.log
+__pycache__/
+.venv/
+venv/
+Thumbs.db

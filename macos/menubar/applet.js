@@ -1,6 +1,6 @@
 ObjC.import('Cocoa');
 const HOME = $.NSHomeDirectory().js;
-const SCRIPT = HOME + '/auto-login/ntu-vpn.sh';
+const SCRIPT = HOME + '/auto-login/macos/ntu-vpn.sh';
 const LOG = HOME + '/.ntu-vpn/vpn.log';
 const ENV = { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', HOME: HOME };
 // No shell: bash runs SCRIPT directly with a fixed argument.
