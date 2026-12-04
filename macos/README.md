@@ -66,17 +66,14 @@ cd ~/auto-login/macos
 4. Run `harden`: copy gpclient to `/usr/local/libexec/ntu-vpn/` (owned by root) and install the sudo rule in
    `/etc/sudoers.d/ntu-vpn`. This asks for your Mac admin password.
 
-Then build the menu bar app and start it at login:
+Then build the menu bar app, install it in `/Applications`, add it to Login Items and start it:
 
 ```sh
-cd menubar
-osacompile -l JavaScript -o "NTU VPN.app" applet.js
-/usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "NTU VPN.app/Contents/Info.plist"
-codesign --force -s - "NTU VPN.app"
-open "NTU VPN.app"
+menubar/install-app.sh
 ```
 
-Add it under **System Settings → General → Login Items → Open at Login** so it starts automatically.
+Re-run it after editing `applet.js`. Once installed you can reopen the app any time from Spotlight
+(⌘Space → "NTU VPN"), Launchpad or Finder → Applications.
 
 > The menu app calls `~/auto-login/macos/ntu-vpn.sh`. If you clone somewhere else, change `SCRIPT` at the top of
 > `menubar/applet.js` and rebuild.
@@ -130,7 +127,8 @@ HEADFUL=1 ./ntu-vpn.sh on   # show the browser to watch the login
 
 ```
 ntu-vpn.sh          setup | harden | on | off | status | log
-menubar/applet.js   menu bar app (JavaScript for Automation), built into "NTU VPN.app"
+menubar/applet.js   menu bar app (JavaScript for Automation)
+menubar/install-app.sh  builds it into /Applications/NTU VPN.app + Login Items
 ../docs/            diagrams (shared with the Windows version)
 ~/.ntu-vpn/         log, Microsoft cookies (browser-state.json), Python venv — never commit this
 ```
