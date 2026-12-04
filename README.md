@@ -9,14 +9,14 @@ automatically. No GlobalProtect app, no phone.
 |---|---|---|
 | macOS (Apple silicon) | Working: CLI + menu bar app | [`macos/`](macos/) — setup and usage in [macos/README.md](macos/README.md) |
 | Ubuntu / Linux | Written, not yet tested on real Ubuntu: CLI + tray app | [`linux/`](linux/) — setup, usage and test checklist in [linux/README.md](linux/README.md) |
-| Windows | In progress | [`windows/`](windows/) — developer brief in [docs/windows-porting-guide.md](docs/windows-porting-guide.md) |
+| Windows 10/11 | Tested on Windows 11 (auto-reconnect and reboot not verified yet): CLI + tray app | [`windows/`](windows/) — setup and usage in [windows/README.md](windows/README.md) |
 
 ## Layout
 
 ```
 macos/     ntu-vpn.sh (setup | harden | on | off | status | log) and menubar/ (menu bar app)
 linux/     ntu-vpn.sh (same commands) and tray/ (Ubuntu top-bar app)
-windows/   Windows port (CLAUDE.md + README; code goes here)
+windows/   ntu-vpn.cmd (same commands; OpenConnect + elevated helper) and tray.py (tray app)
 docs/      diagrams and the Windows porting guide (shared)
 ```
 
