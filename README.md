@@ -26,4 +26,5 @@ per-user folder outside the repo.
 ## Maintainers
 
 Siddhant Dutta (siddhant010@e.ntu.edu.sg) (Mac)
+
 Soumick Sarker (soumick001@e.ntu.edu.sg) (Windows)
