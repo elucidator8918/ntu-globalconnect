@@ -1,4 +1,4 @@
-# auto-ntu-login
+# ntu-globalconnect: A simpler GlobalProtect alternative for NTU
 
 One-click NTU student VPN: Microsoft sign-in, password and the 6-digit authenticator code are handled
 automatically. No GlobalProtect app, no phone.
