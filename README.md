@@ -22,3 +22,7 @@ docs/      diagrams and the Windows porting guide (shared)
 
 No secrets live in this repo: credentials stay in the OS keychain/credential store, session state in a
 per-user folder outside the repo.
+
+## Maintainers
+
+Siddhant Dutta (siddhant010@e.ntu.edu.sg)
