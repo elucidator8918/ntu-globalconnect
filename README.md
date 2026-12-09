@@ -1,5 +1,11 @@
 # ntu-globalconnect: A simpler GlobalProtect alternative for NTU
 
+I got tired of repeatedly authenticating through Microsoft MFA every time the NTU VPN disconnected. Picking up my phone, entering the authenticator code, signing in, and reconnecting became a frustrating routine.
+
+So I built NTU GlobalConnect: a one-click alternative to GlobalProtect that automates Microsoft sign-in, MFA and VPN connection, with automatic reconnection. Less authentication fatigue, fewer interruptions, and no more reaching for my phone every time the VPN drops.
+
+## Platforms
+
 One-click NTU student VPN: Microsoft sign-in, password and the 6-digit authenticator code are handled
 automatically. No GlobalProtect app, no phone.
 
