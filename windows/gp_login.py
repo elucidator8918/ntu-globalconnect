@@ -594,7 +594,10 @@ def oc_authenticate(oc_cmd, host, user, cookie_name, cookie, interface="portal",
             else:
                 continue
             answered_at = len(err_buf)
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            raise LoginError("openconnect --authenticate closed its output but did not exit")
     finally:
         try:
             proc.stdin.close()

@@ -20,8 +20,8 @@ Debug: set HEADFUL=1 before "ntu-vpn.cmd on" to watch the browser sign in.
 How it works: a headless Chromium (Playwright) signs in to Microsoft with your email, password and
 6-digit code (computed from your authenticator key by pyotp). "openconnect --authenticate", run as
 you, turns that into a gateway session cookie. A scheduled task that harden installed then runs the
-helper (C:\\Program Files\\auto-ntu-login) with admin rights; it takes the cookie over a named pipe
-that only you can open and starts the protected openconnect.exe, which brings the tunnel up.
+helper (C:\\Program Files\\auto-ntu-login) as SYSTEM; it takes the cookie over a named pipe that
+only you can open and starts the protected openconnect.exe, which brings the tunnel up.
 Same command contract as ../macos/ntu-vpn.sh (see ../docs/windows-porting-guide.md, section 8).
 """
 
@@ -49,11 +49,16 @@ RUNLOCK = os.path.join(STATE, "run.lock")        # our connect lock (mkdir is at
 UPFILE = os.path.join(STATE, "up.json")          # {"since": epoch}, written when the tunnel is up
 BROWSER_STATE = os.path.join(STATE, "browser-state.json")  # Microsoft "stay signed in" cookies
 CONFIG = os.path.join(STATE, "config.json")      # optional: {"gateway": "<name>"}
-HARDEN_LOG = os.path.join(STATE, "harden.log")
+FAILSHOT = os.path.join(STATE, "login-failed.png")          # last failed sign-in page (gp_login)
+ACL_MARK = os.path.join(STATE, ".acl-protected")            # protect_state_dir() has run
 
 SYSROOT = os.environ.get("SystemRoot", r"C:\Windows")
 PROGRAM_FILES = os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles") or r"C:\Program Files"
 INSTALL_DIR = os.path.join(PROGRAM_FILES, "auto-ntu-login")    # admin-only (written by harden)
+STAGE_DIR = INSTALL_DIR + ".stage"     # admin-only: harden's sources are copied and checked here
+HARDEN_LOG = os.path.join(STAGE_DIR, "harden.log")   # written by the elevated side; you can only read it
+HELPER_LAYOUT = "2"                    # helper.ini "layout" written by this version's harden.ps1
+HELPER_NAME = "ntu-vpn-helper.exe"
 PROT_OC = os.path.join(INSTALL_DIR, "openconnect", "openconnect.exe")
 HELPER_EXE = os.path.join(INSTALL_DIR, "ntu-vpn-helper.exe")
 HELPER_INI = os.path.join(INSTALL_DIR, "helper.ini")
@@ -63,6 +68,9 @@ ADAPTER = "ntu-vpn"                               # Wintun adapter name (--inter
 SCHTASKS = os.path.join(SYSROOT, "System32", "schtasks.exe")
 WHOAMI = os.path.join(SYSROOT, "System32", "whoami.exe")
 POWERSHELL = os.path.join(SYSROOT, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+ICACLS = os.path.join(SYSROOT, "System32", "icacls.exe")
+TRUSTED_PIPE_OWNERS = ("S-1-5-18", "S-1-5-32-544")   # SYSTEM, Administrators
+ON_WAIT_S = 15 * 60    # `on` waits this long at most; the worker's own timeouts end it well before
 # Official OpenConnect 9.21 Windows build (GitLab CI artifacts of tag v9.21): a ZIP holding
 # openconnect-installer-MinGW64-GnuTLS-v9.21.exe. The README's "master" link 404s; OpenConnect-GUI
 # does not ship openconnect.exe.
@@ -89,7 +97,41 @@ def die(msg, code=1):
 
 
 def ensure_state():
-    os.makedirs(STATE, exist_ok=True)   # inherits %LOCALAPPDATA%'s ACL: you, SYSTEM, Administrators
+    os.makedirs(STATE, exist_ok=True)   # protect_state_dir() then limits it to you and SYSTEM
+
+
+def protect_state_dir(sid=None):
+    """Limit %LOCALAPPDATA%\\ntu-vpn (Microsoft's sign-in cookies, the log, failure screenshots) to
+    you and SYSTEM instead of relying on what it inherits. Runs once, from setup and harden. The
+    two grants come first and inheritance is removed only after they worked, so the folder is
+    never left without access for you."""
+    if not IS_WIN or os.path.exists(ACL_MARK):
+        return True
+    sid = sid or user_sid()
+    if not sid:
+        return False
+    print("==> Limiting %s to your account and SYSTEM (once)" % STATE, flush=True)
+    try:
+        r = run([ICACLS, STATE, "/grant:r", "*%s:(OI)(CI)F" % sid, "*S-1-5-18:(OI)(CI)F", "/Q"],
+                timeout=120)
+        if r.returncode == 0:
+            r = run([ICACLS, STATE, "/inheritance:r", "/Q"], timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        eprint("WARNING: could not restrict %s to your account: %s" % (STATE, e))
+        return False
+    if r.returncode != 0:
+        eprint("WARNING: could not restrict %s to your account (icacls exit %s)" % (STATE, r.returncode))
+        return False
+    touch(ACL_MARK)
+    return True
+
+
+def file_is_from(path, since):
+    """path exists and was written at or after `since` (epoch seconds)."""
+    try:
+        return os.path.getmtime(path) >= since - 2
+    except OSError:
+        return False
 
 
 def tail(path, n):
@@ -189,7 +231,8 @@ def venv_python():
 
 def adapter_up():
     """The Wintun adapter only exists while openconnect runs, and only has an IPv4 address once
-    the server's configuration has been applied: a live signal, not a log line."""
+    the server's configuration has been applied: a live signal, not a log line. A link-local
+    169.254.x.x address (what Windows assigns when nothing else did) doesn't count."""
     import socket
     import psutil
     addrs = psutil.net_if_addrs()
@@ -198,16 +241,35 @@ def adapter_up():
         st = psutil.net_if_stats().get(n)
         if st is not None and not st.isup:
             continue
-        if any(a.family == socket.AF_INET for a in addrs[n]):
+        if any(a.family == socket.AF_INET and not (a.address or "").startswith("169.254.")
+               for a in addrs[n]):
             return True
     return False
 
 
 def oc_running():
+    """Our tunnel's openconnect: the one the helper started. Not the --authenticate run the worker
+    starts as you, and not another VPN client's openconnect."""
     import psutil
-    for p in psutil.process_iter(["name"]):
-        if (p.info.get("name") or "").lower() == "openconnect.exe":
-            return True
+    prot = os.path.normcase(PROT_OC)
+    for p in psutil.process_iter(["name", "ppid"]):
+        if (p.info.get("name") or "").lower() != "openconnect.exe":
+            continue
+        try:
+            parent = psutil.Process(p.info["ppid"]).name().lower()
+        except psutil.AccessDenied:
+            parent = HELPER_NAME   # an elevated parent we may not inspect: count it, as before
+        except (psutil.Error, TypeError, ValueError):
+            continue               # no parent any more: not a running tunnel
+        if parent != HELPER_NAME:
+            continue
+        try:
+            exe = p.exe()
+        except psutil.Error:
+            exe = None        # not readable: the parent check has to do
+        if exe and os.path.normcase(exe) != prot:
+            continue
+        return True
     return False
 
 
@@ -238,13 +300,17 @@ def is_ours(pid):
     return any(os.path.basename(a) == "ntu_vpn.py" for a in cl) and ("_run" in cl or "on" in cl)
 
 
-def runlock_pid():
+def _lock_pid_in(path):
     try:
-        with open(os.path.join(RUNLOCK, "pid"), encoding="ascii") as f:
+        with open(os.path.join(path, "pid"), encoding="ascii") as f:
             m = re.search(r"\d+", f.read())
         return int(m.group(0)) if m else None
     except OSError:
         return None
+
+
+def runlock_pid():
+    return _lock_pid_in(RUNLOCK)
 
 
 def runlock_age():
@@ -262,24 +328,47 @@ def write_runlock_pid(pid):
         pass
 
 
-def release_runlock(only_if_pid=None):
-    pid = runlock_pid()
-    if only_if_pid is not None and pid not in (None, only_if_pid) and pid_alive(pid) and is_ours(pid):
-        return
-    for name in ("pid",):
-        try:
-            os.remove(os.path.join(RUNLOCK, name))
-        except OSError:
-            pass
+def _remove_lockdir(path):
     try:
-        os.rmdir(RUNLOCK)
+        os.remove(os.path.join(path, "pid"))
+    except OSError:
+        pass
+    try:
+        os.rmdir(path)
     except OSError:
         pass
 
 
+def release_runlock(only_if_pid=None):
+    pid = runlock_pid()
+    if only_if_pid is not None and pid not in (None, only_if_pid) and pid_alive(pid) and is_ours(pid):
+        return
+    _remove_lockdir(RUNLOCK)
+
+
+def remove_stale_runlock(stale_pid):
+    """Remove the lock only if it is still the one judged stale (its pid file says stale_pid).
+
+    It is first renamed aside, which is atomic: of two processes taking over the same stale lock,
+    only one gets it, and a lock that someone took in the meantime is put back, not deleted."""
+    aside = "%s.stale-%d-%d" % (RUNLOCK, os.getpid(), int(time.time() * 1000))
+    try:
+        os.rename(RUNLOCK, aside)
+    except OSError:
+        return False                    # already gone: someone else took over
+    if _lock_pid_in(aside) != stale_pid:
+        try:
+            os.rename(aside, RUNLOCK)   # not the lock we judged: put it back
+        except OSError:
+            pass
+        return False
+    _remove_lockdir(aside)
+    return True
+
+
 def acquire_runlock():
     """Take the connect lock; False if another live connect holds it."""
-    for _ in range(3):
+    for _ in range(5):
         try:
             os.mkdir(RUNLOCK)
             write_runlock_pid(os.getpid())
@@ -292,7 +381,7 @@ def acquire_runlock():
         if pid is None and runlock_age() < 10:
             time.sleep(1)               # just created, pid not written yet
             continue
-        release_runlock()               # stale
+        remove_stale_runlock(pid)       # stale (only if it still is), then try again
     return False
 
 
@@ -329,6 +418,8 @@ def harden_problem():
     if not (os.path.isfile(HELPER_EXE) and os.path.isfile(HELPER_INI) and os.path.isfile(PROT_OC)):
         return "the protected OpenConnect copy and helper are not installed"
     ini = read_ini(HELPER_INI)
+    if ini.get("layout") != HELPER_LAYOUT:
+        return "the helper was installed by an older version"
     sid = user_sid()
     if not sid or ini.get("user_sid") != sid:
         return "the helper is installed for a different Windows user"
@@ -356,6 +447,47 @@ def find_openconnect_source():
 
 
 # ---------------------------------------------------------------- elevation (harden)
+
+def ps_quote(text):
+    """A PowerShell single-quoted string literal."""
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def harden_bootstrap(sid, oc_dir):
+    """The one-line PowerShell command the UAC prompt runs (readable under "Show more details"). It
+    copies harden.ps1 and the helper source into the admin-only STAGE_DIR, checks the copies against
+    the SHA-256 computed here, before the prompt, and only then runs the copy. A file swapped while
+    the prompt is open is refused, not run. Strings are single-quoted (ps_quote), so the command
+    holds no double quotes for the command line to mangle."""
+    files = [(os.path.join(HERE, "harden.ps1"), "harden.ps1"),
+             (os.path.join(HERE, "helper", "ntu_vpn_helper.cs"), "helper\\ntu_vpn_helper.cs")]
+    head = ["$ErrorActionPreference = 'Stop'",
+            "$stage = " + ps_quote(STAGE_DIR),
+            "$log = Join-Path $stage 'harden.log'",
+            "$code = 1"]
+    body = ["if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }",
+            "New-Item -ItemType Directory -Path (Join-Path $stage 'helper') -Force | Out-Null"]
+    for path, rel in files:
+        digest = sha256_file(path)
+        if not digest:
+            raise OSError("cannot read %s" % path)
+        body += ["$to = Join-Path $stage " + ps_quote(rel),
+                 "Copy-Item -LiteralPath %s -Destination $to" % ps_quote(path),
+                 "if ((Get-FileHash -Algorithm SHA256 -LiteralPath $to).Hash -ne %s) { throw %s }"
+                 % (ps_quote(digest), ps_quote(path + " changed after harden was started; nothing was installed."))]
+    body += ["& (Join-Path $stage 'harden.ps1') -UserSid %s -RepoDir $stage -OpenConnectDir %s -LogFile $log"
+             % (ps_quote(sid), ps_quote(oc_dir)),
+             "$code = $LASTEXITCODE"]
+    handler = ["$msg = 'ERROR: ' + $_.Exception.Message",
+               "Write-Host $msg -ForegroundColor Red",
+               "try { Add-Content -LiteralPath $log -Value $msg } catch { }",
+               "Read-Host 'Press Enter to close this window' | Out-Null"]
+    # No ";" may separate "}" from "catch": that would end the try statement.
+    command = ("; ".join(head) + "; try { " + "; ".join(body) + " } catch { " + "; ".join(handler)
+               + " }; exit $code")
+    assert '"' not in command and "\n" not in command
+    return command
+
 
 def run_elevated(exe, params):
     """ShellExecuteEx 'runas' (UAC prompt), wait, return the exit code; 1223 = user said no."""
@@ -410,17 +542,18 @@ def cmd_harden(src=None):
     sid = user_sid()
     if not sid:
         die("could not read your Windows user SID (whoami /user).")
+    protect_state_dir(sid)
     try:
-        os.remove(HARDEN_LOG)
-    except OSError:
-        pass
-    params = subprocess.list2cmdline([
-        "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "harden.ps1"),
-        "-UserSid", sid, "-RepoDir", HERE, "-OpenConnectDir", src, "-LogFile", HARDEN_LOG])
+        script = harden_bootstrap(sid, src)
+    except OSError as e:
+        eprint("ERROR: %s" % e)
+        return 1
+    params = subprocess.list2cmdline(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
     print("==> Windows will ask for admin rights once (installs C:\\Program Files\\auto-ntu-login "
           "and two scheduled tasks)")
+    started = time.time()
     rc = run_elevated(POWERSHELL, params)
-    out = tail(HARDEN_LOG, 60)
+    out = tail(HARDEN_LOG, 60) if file_is_from(HARDEN_LOG, started) else ""
     if out:
         keep = [l for l in out.splitlines() if l.strip() and not l.startswith("*****")
                 and not re.match(r"^(Windows PowerShell transcript|Start time|End time|Username|"
@@ -454,16 +587,11 @@ def check_helper_start(sid):
     """Start the Connect task as you (no elevation), open its pipe, send an empty request.
 
     The helper refuses it (no host) and exits without running openconnect. This proves the
-    task can be started by your account and that the pipe works both ways."""
-    try:
-        r = run([SCHTASKS, "/Run", "/TN", TASK_CONNECT], timeout=15)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return "cannot run schtasks: %s" % e
-    if r.returncode != 0:
-        return "your account cannot start the task: %s" % (r.stderr or r.stdout).strip()
-    f = open_helper_pipe(sid, timeout=20)
+    task can be started by your account, that the pipe is the real helper's (owned by SYSTEM)
+    and that it works both ways."""
+    f, problem, _ = start_helper(sid, timeout=30)
     if f is None:
-        return "the helper task started but its pipe never appeared"
+        return problem
     code, said = None, ""
     try:
         f.write(b"end\n")
@@ -683,10 +811,11 @@ def cmd_on():
         return 3
     src = find_openconnect_source()
     if src:
-        h = sha256_file(os.path.join(src, "openconnect.exe"))
+        src_oc = os.path.join(src, "openconnect.exe")
+        h = sha256_file(src_oc)
         if h and h != read_ini(HELPER_INI).get("openconnect_sha256"):
-            eprint("WARNING: OpenConnect was updated; still using the protected older copy. "
-                   "To switch, run: .\\ntu-vpn.cmd off, then .\\ntu-vpn.cmd harden")
+            eprint("WARNING: %s differs from the protected copy, which keeps being used (harden only "
+                   "installs the pinned official OpenConnect build)." % src_oc)
     if vpn_up():
         print("Already connected.")
         return 0
@@ -700,14 +829,30 @@ def cmd_on():
         die("cannot start the connect worker: %s" % e)
     write_runlock_pid(proc.pid)
     print("Connecting (log: %s)…" % LOG, flush=True)
-    for _ in range(90):
-        time.sleep(2)
+    return wait_for_worker(proc)
+
+
+def wait_for_worker(proc, wait_s=ON_WAIT_S, poll_s=2):
+    """Wait as long as the worker lives (two Microsoft sign-ins can take a few minutes) and fail
+    only once it has exited. Exit codes as for `on`."""
+    deadline = time.time() + wait_s
+    while True:
         if vpn_up():
             print("Connected to NTU VPN.")
             return 0
-        if proc.poll() is not None:
+        rc = proc.poll()
+        if rc is not None:
             break
-    rc = proc.poll()
+        if time.time() > deadline:
+            eprint("Still connecting after %d minutes; see: .\\ntu-vpn.cmd log" % (wait_s // 60))
+            return 1
+        time.sleep(poll_s)
+    if vpn_up():
+        print("Connected to NTU VPN.")
+        return 0
+    if not os.path.exists(WANT):   # `off` (or Disconnect / Cancel in the tray) ended it
+        eprint("Cancelled.")
+        return 1
     if rc == 3:
         eprint("ERROR: setup needed (the tray will not retry). Last log lines:")
         eprint(tail(LOG, 12))
@@ -745,7 +890,14 @@ def kill_tree(pid, timeout=3):
             p.terminate()
         except psutil.Error:
             pass
-    psutil.wait_procs(procs, timeout=timeout)
+    _, alive = psutil.wait_procs(procs, timeout=timeout)
+    for p in alive:                     # still running: force it
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
+    if alive:
+        psutil.wait_procs(alive, timeout=timeout)
 
 
 def cmd_off():
@@ -774,8 +926,9 @@ def cmd_off():
             run([SCHTASKS, "/Run", "/TN", TASK_DISCONNECT], timeout=15)
             asked_task = True
         time.sleep(0.5)
-    if not (runlock_pid() and pid_alive(runlock_pid()) and is_ours(runlock_pid())):
-        release_runlock()
+    holder = runlock_pid()
+    if not (holder and pid_alive(holder) and is_ours(holder)) and not (holder is None and runlock_age() < 10):
+        remove_stale_runlock(holder)
     if not vpn_up():
         try:
             os.remove(UPFILE)
@@ -846,6 +999,156 @@ def open_helper_pipe(sid, timeout=30):
     return None
 
 
+def pipe_owner_sid(f):
+    """The owner of the pipe behind file object f, as a string SID (Windows only)."""
+    import msvcrt
+    from ctypes import wintypes
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_info = advapi32.GetSecurityInfo
+    get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD] + [ctypes.POINTER(ctypes.c_void_p)] * 5
+    get_info.restype = wintypes.DWORD
+    sid_to_text = advapi32.ConvertSidToStringSidW
+    sid_to_text.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    sid_to_text.restype = wintypes.BOOL
+    local_free = kernel32.LocalFree
+    local_free.argtypes = [ctypes.c_void_p]
+    local_free.restype = ctypes.c_void_p
+    se_kernel_object, owner_security_information = 6, 1
+    owner, sd = ctypes.c_void_p(), ctypes.c_void_p()
+    err = get_info(msvcrt.get_osfhandle(f.fileno()), se_kernel_object, owner_security_information,
+                   ctypes.byref(owner), None, None, None, ctypes.byref(sd))
+    if err:
+        raise OSError(err, "GetSecurityInfo failed")
+    try:
+        text = ctypes.c_void_p()
+        if not sid_to_text(owner, ctypes.byref(text)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return ctypes.wstring_at(text.value)
+        finally:
+            local_free(text)
+    finally:
+        local_free(sd)
+
+
+def pipe_server_problem(f):
+    """None if the pipe behind f is owned by SYSTEM or Administrators, else what is wrong.
+
+    Pipe names are machine-wide and the SID in ours is no secret, so another account could create
+    a pipe with that name first. It would own that pipe itself, and it cannot make SYSTEM the owner."""
+    try:
+        owner = pipe_owner_sid(f)
+    except (OSError, ImportError, AttributeError) as e:
+        return "cannot check who owns the helper's pipe (%s)" % e
+    if owner in TRUSTED_PIPE_OWNERS:
+        return None
+    return ("the helper's pipe is owned by %s, not SYSTEM: refusing to send the session cookie. "
+            "Another program may be posing as the helper; if this persists, run .\\ntu-vpn.cmd harden" % owner)
+
+
+def start_helper(sid, timeout=45):
+    """Start the Connect task and open the helper's pipe -> (pipe, None, 0) or (None, problem, rc).
+
+    The tasks use IgnoreNew, and Task Scheduler silently drops a /Run while the previous helper is
+    still stopping (up to ~13 s after a disconnect), so /Run is repeated until the pipe opens.
+    Nothing is sent before the pipe is known to be the helper's (pipe_server_problem)."""
+    end = time.time() + timeout
+    while True:
+        try:
+            r = run([SCHTASKS, "/Run", "/TN", TASK_CONNECT], timeout=15)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return None, "cannot run schtasks: %s" % e, 3
+        if r.returncode != 0:
+            return None, "your account cannot start the helper task: %s" % (r.stderr or r.stdout).strip(), 3
+        f = open_helper_pipe(sid, timeout=max(0.5, min(5.0, end - time.time())))
+        if f is not None:
+            problem = pipe_server_problem(f)
+            if problem is None:
+                return f, None, 0
+            try:
+                f.close()
+            except OSError:
+                pass
+            return None, problem, 3
+        if time.time() >= end:
+            return None, ("the helper task started but its pipe never appeared "
+                          "(is the task enabled? try: .\\ntu-vpn.cmd harden)"), 1
+
+
+def contain_children():
+    """Put this worker in a Job Object that kills whatever is still in it when the worker ends
+    (normally, crashed, or killed by `off`), so no Playwright driver, Chromium or openconnect
+    --authenticate outlives it. Returns the job handle (keep it: it closes when the process exits)."""
+    if not IS_WIN:
+        return None
+    from ctypes import wintypes
+
+    class IoCounters(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", BasicLimits), ("IoInfo", IoCounters),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k32.SetInformationJobObject.restype = wintypes.BOOL
+    k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    k32.AssignProcessToJobObject.restype = wintypes.BOOL
+    k32.GetCurrentProcess.argtypes = []
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    info = ExtendedLimits()
+    info.BasicLimitInformation.LimitFlags = 0x2000      # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # ExtendedLimitInformation
+        return None
+    if not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
+        return None
+    return job
+
+
+_URL_TAIL = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*:(?://)?[^\s?#'\"<>]*)[?#][^\s'\"<>]*")
+_SECRET_KV = re.compile(r"(?i)((?:prelogin-cookie|portal-userauthcookie|authcookie|cookie|token|saml\w*)"
+                        r"\s*[=:]\s*)[^\s&;,'\"]+")
+_LONG_TOKEN = re.compile(r"[A-Za-z0-9+/_=-]{40,}")
+
+
+def describe_exc(e):
+    """An exception for the log: its type and message, without query strings, fragments, cookie
+    values or long tokens (a urllib or Playwright error can quote a whole SAML or callback URL)."""
+    msg = " ".join(str(e).split())
+    msg = _URL_TAIL.sub(r"\1?<redacted>", msg)
+    msg = _SECRET_KV.sub(r"\1<redacted>", msg)
+    msg = _LONG_TOKEN.sub("<redacted>", msg)
+    if len(msg) > 300:
+        msg = msg[:300] + "..."
+    return "%s: %s" % (type(e).__name__, msg) if msg else type(e).__name__
+
+
+def drop_old_screenshot(max_age_s=7 * 86400):
+    """login-failed.png shows the last failed sign-in page; don't keep it around for long."""
+    try:
+        if time.time() - os.path.getmtime(FAILSHOT) > max_age_s:
+            os.remove(FAILSHOT)
+    except OSError:
+        pass
+
+
 def watch_up(stop):
     was = False
     while not stop.is_set():
@@ -854,6 +1157,10 @@ def watch_up(stop):
             try:
                 with open(UPFILE, "w", encoding="utf-8") as f:
                     json.dump({"since": int(time.time())}, f)
+            except OSError:
+                pass
+            try:
+                os.remove(FAILSHOT)     # the sign-in worked: the old failure screenshot is moot
             except OSError:
                 pass
             log("[ntu-vpn] tunnel is up (adapter %s)" % ADAPTER)
@@ -892,14 +1199,10 @@ def run_connect():
     finally:
         creds = None
     log("[ntu-vpn] got session for %s, starting the tunnel via the helper task" % host)
-    r = run([SCHTASKS, "/Run", "/TN", TASK_CONNECT], timeout=15)
-    if r.returncode != 0:
-        log("[ntu-vpn] cannot start the helper task: %s" % (r.stderr or r.stdout).strip())
-        return 3
-    pipe = open_helper_pipe(sid)
+    pipe, problem, prc = start_helper(sid)
     if pipe is None:
-        log("[ntu-vpn] the elevated helper did not answer (is the task enabled? try: .\\ntu-vpn.cmd harden)")
-        return 1
+        log("[ntu-vpn] " + problem)
+        return prc
     rc = None
     stop = threading.Event()
     try:
@@ -937,13 +1240,18 @@ def cmd_run():
     if os.path.isdir(RUNLOCK):
         write_runlock_pid(os.getpid())
     log("=== %s connecting to %s" % (now_str(), PORTAL))   # marker, like macOS
+    global _JOB
+    _JOB = contain_children()
+    if IS_WIN and not _JOB:
+        log("[ntu-vpn] note: no job object; if this worker is killed, its browser may outlive it")
+    drop_old_screenshot()
     rc = 1
     try:
         rc = run_connect()
     except KeyboardInterrupt:
         rc = 130
     except Exception as e:   # never leave the lock behind
-        log("[ntu-vpn] unexpected error: %r" % e)
+        log("[ntu-vpn] unexpected error: %s" % describe_exc(e))
         rc = 1
     finally:
         try:
@@ -957,7 +1265,15 @@ def cmd_run():
 
 # ---------------------------------------------------------------- main
 
+_JOB = None   # the worker's job object handle (cmd_run)
+
+
 def main(argv):
+    for stream in (sys.stdout, sys.stderr):   # "…", "—" or a non-Latin user name in a path must
+        try:                                  # never crash a redirected cp1252 stdout
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
     cmd = argv[1] if len(argv) > 1 else "on"
     if cmd == "setup":
         return cmd_setup(reset="--reset" in argv[2:])

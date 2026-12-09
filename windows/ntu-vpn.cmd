@@ -27,9 +27,8 @@ if not exist "%STATE%" mkdir "%STATE%"
 if errorlevel 1 exit /b 1
 
 :packages
-echo ==^> Installing Python packages (Playwright, keyring, pyotp, psutil, pystray)
-"%VPY%" -m pip install --disable-pip-version-check -q --upgrade pip
-"%VPY%" -m pip install --disable-pip-version-check -q -r "%HERE%requirements.txt"
+echo ==^> Installing Python packages (Playwright, keyring, pyotp, psutil, pystray), checking their hashes
+"%VPY%" -m pip install --disable-pip-version-check -q --require-hashes -r "%HERE%requirements.txt"
 if errorlevel 1 exit /b 1
 echo ==^> Installing headless Chromium for the Microsoft sign-in
 "%VPY%" -m playwright install chromium

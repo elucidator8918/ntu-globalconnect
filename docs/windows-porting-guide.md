@@ -255,6 +255,6 @@ Record answers in `windows/README.md` as you go.
 **Answered (Windows port):** see [windows/DEVELOPING.md](../windows/DEVELOPING.md#design-decisions-answers-to-the-porting-guides-open-questions).
 In short: (1) OpenConnect's official Windows CLI, with our own prelogin + Playwright SAML step and
 `openconnect --authenticate` run as the user, since gpclient has no Windows CLI; (2) the Wintun adapter `ntu-vpn`
-is up with an IPv4 address and `openconnect.exe` runs; (3) two scheduled tasks (S4U, highest privileges,
-fixed arguments) that run a C# helper compiled into an admin-only `C:\Program Files\auto-ntu-login`;
+is up with an IPv4 address and `openconnect.exe` runs; (3) two scheduled tasks (run as SYSTEM, fixed
+arguments) that run a C# helper compiled into an admin-only `C:\Program Files\auto-ntu-login`;
 (4) Python + pystray.

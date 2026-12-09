@@ -1,5 +1,6 @@
 """TrayModel: the auto-reconnect state machine, without any UI."""
 import os
+import subprocess
 import sys
 import unittest
 
@@ -172,6 +173,33 @@ class Helpers(unittest.TestCase):
             self.skipTest("Pillow not installed")
         for k in ("up", "busy", "down"):
             self.assertEqual(tray.make_icon(k).size, (64, 64))
+
+
+class PollStatus(unittest.TestCase):
+    """Issue #1, low 6: a slow or failed `status` call leaves the tray's state alone."""
+
+    def test_timeout_and_error_are_unknown(self):
+        def slow(arg, wait=False):
+            raise subprocess.TimeoutExpired("status", 8)
+
+        def broken(arg, wait=False):
+            raise OSError("python missing")
+        self.assertIsNone(tray.poll_status(slow))
+        self.assertIsNone(tray.poll_status(broken))
+
+    def test_result_parsed(self):
+        class R:
+            returncode, stdout = 0, "Connected.\nsince=1764800000\n"
+        self.assertEqual(tray.poll_status(lambda arg, wait=False: R()), ("up", 1764800000))
+
+    def test_unknown_round_does_not_trigger_a_reconnect(self):
+        h = Harness(want=True)
+        h.m.apply_status("up", 1)
+        st = tray.poll_status(lambda arg, wait=False: (_ for _ in ()).throw(subprocess.TimeoutExpired("s", 8)))
+        if st is not None:                       # what the poll loop does
+            h.m.apply_status(*st)
+        self.assertEqual(h.m.state, "up")
+        self.assertEqual(h.spawned, [])
 
 
 if __name__ == "__main__":

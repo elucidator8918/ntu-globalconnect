@@ -54,6 +54,17 @@ def parse_status(rc, out):
     return "down", None
 
 
+def poll_status(run=None):
+    """One `status` call -> (state, since), or None when it failed or took too long. A slow or failed
+    call says nothing about the tunnel: treating it as "down" would flash the wrong icon and start
+    a needless auto-reconnect."""
+    try:
+        r = (run or run_cli)("status", wait=True)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return parse_status(r.returncode, r.stdout)
+
+
 def fmt_duration(since, now=None):
     if not since:
         return " (just now)"
@@ -343,18 +354,12 @@ class TrayApp:
         self.icon.stop()
 
     # ---- polling
-    def _status(self):
-        try:
-            r = run_cli("status", wait=True)
-            return parse_status(r.returncode, r.stdout)
-        except (OSError, subprocess.TimeoutExpired):
-            return "down", None
-
     def _poll_loop(self):
         while not self.stop_evt.is_set():
-            state, since = self._status()
+            st = poll_status()
             with self.lock:
-                self.model.apply_status(state, since)
+                if st is not None:          # unknown this round: keep the last state
+                    self.model.apply_status(*st)
                 self.servers = load_servers()
             self._render()
             self.stop_evt.wait(POLL_S)

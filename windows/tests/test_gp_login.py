@@ -1,6 +1,8 @@
 """Unit tests for gp_login.py that run on any OS:  python -m unittest discover -s windows/tests"""
 import base64
+import io
 import os
+import subprocess
 import sys
 import unittest
 
@@ -250,6 +252,37 @@ class OcAuthenticate(unittest.TestCase):
         os.environ["FAKE_OC_COOKIE"] = "something-else"
         with self.assertRaises(g.LoginError):
             g.oc_authenticate(FAKE_OC, "h.ntu.edu.sg", "u", "prelogin-cookie", "c00kie", log=lambda m: None)
+
+
+class LingeringOpenconnect(unittest.TestCase):
+    """Issue #1, low 5: openconnect closing its output without exiting is a LoginError (the worker
+    logs it as a failed login), not a TimeoutExpired ("unexpected error")."""
+
+    def test_linger(self):
+        class P:
+            def __init__(self, *a, **k):
+                self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(), io.BytesIO()
+                self.returncode, self.killed = None, False
+
+            def wait(self, timeout=None):
+                if not self.killed:
+                    raise subprocess.TimeoutExpired("openconnect", timeout)
+                self.returncode = -9
+                return self.returncode
+
+            def poll(self):
+                return self.returncode
+
+            def kill(self):
+                self.killed = True
+        saved = g.subprocess.Popen
+        g.subprocess.Popen = P
+        try:
+            with self.assertRaisesRegex(g.LoginError, "did not exit"):
+                g.oc_authenticate(["openconnect"], "vpngate-student.ntu.edu.sg", "u", "prelogin-cookie", "c",
+                                  log=lambda m: None)
+        finally:
+            g.subprocess.Popen = saved
 
 
 if __name__ == "__main__":

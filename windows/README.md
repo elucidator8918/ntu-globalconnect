@@ -1,4 +1,4 @@
-# auto-ntu-login: Windows
+# ntu-globalconnect: Windows
 
 Connect to the NTU student VPN on Windows with one click: no GlobalProtect app, no phone, no typing codes.
 A tray icon shows whether you're connected and reconnects by itself when NTU ends the session.
@@ -27,7 +27,9 @@ screen, tick **Add python.exe to PATH**, then click **Install Now**.
 2. Extract the ZIP and run `openconnect-installer-MinGW64-GnuTLS-v9.21.exe`. If Windows SmartScreen says the
    app is unrecognized, click **More info** → **Run anyway**. Keep the default folder, `C:\Program Files\OpenConnect`.
 
-Use this build. OpenConnect-GUI won't work: it doesn't include the `openconnect.exe` command this tool needs.
+Use exactly this build: setup checks every installed file against the official 9.21 checksums and refuses
+anything else. OpenConnect-GUI won't work either: it doesn't include the `openconnect.exe` command this tool
+needs.
 
 ### 3. Download this repository
 
@@ -65,7 +67,8 @@ Setup will:
 3. Show a 6-digit code. On Microsoft's page, click **Next**, type the code and finish. Then press Enter in the
    terminal. If the code expired, type `r` and press Enter for a fresh one.
 4. Ask for administrator rights once: click **Yes** on the Windows prompt. This installs a protected copy of
-   OpenConnect and a small helper in `C:\Program Files\auto-ntu-login`, so connecting never needs the prompt again.
+   OpenConnect and a small helper in `C:\Program Files\auto-ntu-login`, plus a task that runs the helper as
+   SYSTEM, so connecting never needs the prompt again.
 5. Offer to start the tray icon now and at every login. Press Enter for yes.
 
 Setup ends with `Done.`
@@ -146,8 +149,13 @@ Start with `.\ntu-vpn.cmd log`: it says what went wrong.
   usually because step 5 wasn't finished. On the Security info page, delete any half-added authenticator and redo
   step 5. Then run `.\ntu-vpn.cmd setkey`, paste the new key, and finish on Microsoft's page with the code it
   shows. Also check the PC clock: Settings → Time & language → Date & time → **Sync now**.
-- **A message says to run `.\ntu-vpn.cmd harden`, or that the helper did not answer.** Run
-  `.\ntu-vpn.cmd harden` and click **Yes** on the admin prompt.
+- **A message says to run `.\ntu-vpn.cmd harden`, that the helper did not answer, or that it was installed by
+  an older version.** Run `.\ntu-vpn.cmd harden` and click **Yes** on the admin prompt.
+- **Harden says a file "is not the official OpenConnect 9.21 file".** Your OpenConnect installation is a
+  different version or was changed. Reinstall it from the link in step 2, then run `.\ntu-vpn.cmd harden`.
+- **The log says the helper's pipe "is owned by" someone other than SYSTEM.** Another program created the
+  helper's pipe first, so the login was not sent to it. Restart the PC and run `.\ntu-vpn.cmd harden`; if it
+  happens again, check the PC for unwanted software.
 - **Setup says OpenConnect is not installed.** Do step 2. If you installed it in another folder, set
   `NTU_VPN_OPENCONNECT_DIR` to that folder first (`$env:NTU_VPN_OPENCONNECT_DIR = "D:\Apps\OpenConnect"`).
 - **`on` warns that OpenConnect was updated.** Run `.\ntu-vpn.cmd off`, then `.\ntu-vpn.cmd harden`.
@@ -161,14 +169,16 @@ Start with `.\ntu-vpn.cmd log`: it says what went wrong.
 ## Updating
 
 Quit the tray icon (right-click → **Quit**), replace the folder with the new version (or `git pull`), then run
-`.\ntu-vpn.cmd setup` again. Your saved login is kept; Windows asks for admin rights once more.
+`.\ntu-vpn.cmd setup` again. Your saved login is kept; Windows asks for admin rights once more. Until you do,
+an update that changes the helper makes `on` and the tray report "Setup needed".
 
 ## Uninstalling
 
 1. Run `.\ntu-vpn.cmd off` and `.\ntu-vpn.cmd tray-uninstall`, then quit the tray icon.
 2. Open Task Scheduler. Under Task Scheduler Library → `auto-ntu-login`, delete the `Connect` and `Disconnect`
    tasks, then the `auto-ntu-login` folder.
-3. Delete the folders `C:\Program Files\auto-ntu-login` (needs admin rights) and `%LOCALAPPDATA%\ntu-vpn`.
+3. Delete the folders `C:\Program Files\auto-ntu-login` and `C:\Program Files\auto-ntu-login.stage` (both need
+   admin rights) and `%LOCALAPPDATA%\ntu-vpn`.
 4. In Control Panel → Credential Manager → Windows Credentials, remove the entries with `ntu-vpn` in their name.
 5. Optional: delete the authenticator you added at <https://mysignins.microsoft.com/security-info>, and
    uninstall OpenConnect and Python in Settings → Apps.
@@ -179,7 +189,7 @@ The same steps as the macOS version: a headless Chromium (Playwright) signs in t
 password and a 6-digit code computed from the saved key. The VPN client is OpenConnect's official Windows
 command-line build, because the client the macOS version uses (gpclient) has no Windows command-line version.
 `openconnect --authenticate`, run as you, turns the sign-in into a VPN session cookie. A scheduled task that
-setup installed then runs OpenConnect with admin rights to bring the tunnel up.
+setup installed then runs a small helper as SYSTEM, which starts OpenConnect to bring the tunnel up.
 
 Design decisions, the security model, the command contract and the test checklist are in
 [DEVELOPING.md](DEVELOPING.md).
@@ -191,4 +201,6 @@ Design decisions, the security model, the command contract and the test checklis
 - The secret key is as powerful as your phone's authenticator: together with your password, it can sign in as
   you. Don't share it, and protect your Windows account with a password or PIN.
 - The log and Microsoft's sign-in cookies stay in `%LOCALAPPDATA%\ntu-vpn` on your PC, outside the repository.
-- Approve the admin prompt only when you started `setup` or `harden` yourself.
+  Setup limits that folder to your account and SYSTEM.
+- Approve the admin prompt only when you started `setup` or `harden` yourself, and run them only from a copy of
+  this repository you trust: they install what's in it with admin rights.

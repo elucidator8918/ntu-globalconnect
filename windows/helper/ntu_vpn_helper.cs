@@ -2,7 +2,7 @@
 //
 // harden.ps1 copies this file into C:\Program Files\auto-ntu-login\ (admin-only), compiles it there
 // with the .NET Framework's own csc.exe (C# 5), and registers two scheduled tasks that run it with
-// fixed arguments, as you, with highest privileges:
+// fixed arguments, as SYSTEM:
 //
 //   ntu-vpn-helper.exe connect     Create the named pipe \\.\pipe\auto-ntu-login-<your SID> (only
 //                                  your account may open it), read "host=" and "cookie=" from the
@@ -14,14 +14,17 @@
 //   ntu-vpn-helper.exe disconnect  Ask a running connect helper to stop; kill leftovers after 10 s.
 //   ntu-vpn-helper.exe selftest    Exit 0 if helper.ini is valid and openconnect.exe matches its pin.
 //
-// Security (docs/windows-porting-guide.md section 6): the helper and openconnect.exe with all its DLLs live in
-// an admin-only folder; openconnect.exe is pinned by SHA-256 in helper.ini; arguments are fixed except
-// the gateway host, which must be the portal or end in host_suffix (.ntu.edu.sg); no --resolve or
-// --servercert from the user side, so openconnect resolves DNS and verifies the TLS certificate itself;
-// the cookie never appears on a command line.
+// Security (docs/windows-porting-guide.md section 6): the helper runs as SYSTEM, so nothing from the
+// user's environment (HKCU\Environment) or registry reaches it; the helper and openconnect.exe with all
+// its DLLs live in an admin-only folder; openconnect.exe is pinned by SHA-256 in helper.ini;
+// openconnect gets a fixed environment, not an inherited one; arguments are fixed except the gateway
+// host, which must be the portal or one of allowed_hosts in helper.ini; no --resolve or --servercert
+// from the user side, so openconnect resolves DNS and verifies the TLS certificate itself; the cookie
+// never appears on a command line.
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -98,7 +101,7 @@ static class NtuVpnHelper
         if (!Regex.IsMatch(Get("user_sid"), @"^S-1-5-21-\d+-\d+-\d+-\d+$")) return "helper.ini: bad user_sid";
         if (!Regex.IsMatch(Get("openconnect_sha256"), "^[0-9a-f]{64}$")) return "helper.ini: bad openconnect_sha256";
         if (!IsHostName(Get("portal"))) return "helper.ini: bad portal";
-        if (!Regex.IsMatch(Get("host_suffix"), @"^\.[a-z0-9.-]+$")) return "helper.ini: bad host_suffix";
+        if (AllowedHosts() == null) return "helper.ini: bad allowed_hosts";
         if (!Regex.IsMatch(Get("adapter"), "^[A-Za-z0-9-]{1,32}$")) return "helper.ini: bad adapter";
         string oc = OpenconnectPath();
         if (!File.Exists(oc)) return "missing " + oc;
@@ -132,13 +135,28 @@ static class NtuVpnHelper
         return Regex.IsMatch(h, @"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$");
     }
 
+    // allowed_hosts=a.example,b.example in helper.ini: the exact gateway hosts openconnect may be
+    // pointed at (besides the portal). null if the entry is missing or holds anything but host names.
+    static List<string> AllowedHosts()
+    {
+        var hosts = new List<string>();
+        foreach (string raw in Get("allowed_hosts").Split(','))
+        {
+            string h = raw.Trim().ToLowerInvariant();
+            if (!IsHostName(h)) return null;
+            hosts.Add(h);
+        }
+        return hosts;
+    }
+
     static bool AllowedHost(string h)
     {
         if (h == null) return false;
         h = h.ToLowerInvariant();
         if (!IsHostName(h)) return false;
-        return h == Get("portal").ToLowerInvariant()
-            || h.EndsWith(Get("host_suffix").ToLowerInvariant(), StringComparison.Ordinal);
+        if (h == Get("portal").ToLowerInvariant()) return true;
+        List<string> hosts = AllowedHosts();
+        return hosts != null && hosts.Contains(h);
     }
 
     static bool ValidCookie(string c)
@@ -177,7 +195,9 @@ static class NtuVpnHelper
             PipeAccessRights.FullControl, AccessControlType.Allow));
         ps.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             PipeAccessRights.FullControl, AccessControlType.Allow));
-        // maxNumberOfServerInstances = 1: creation fails if anyone already owns this pipe name.
+        // maxNumberOfServerInstances = 1 makes .NET Framework pass FILE_FLAG_FIRST_PIPE_INSTANCE, so
+        // creation fails if anyone already owns this pipe name. The worker also checks that the pipe it
+        // opens is owned by SYSTEM or Administrators before sending the cookie (ntu_vpn.py).
         return new NamedPipeServerStream(PipePrefix + sid, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous, 4096, 4096, ps);
     }
@@ -235,7 +255,8 @@ static class NtuVpnHelper
                 }
                 if (!AllowedHost(host))
                 {
-                    Send("HELPER refusing gateway host '" + Clean(host) + "' (allowed: " + Get("portal") + " or *" + Get("host_suffix") + ")");
+                    Send("HELPER refusing gateway host '" + Clean(host) + "' (allowed: " + Get("portal") + ", "
+                         + Get("allowed_hosts") + ")");
                     Send("EXIT " + ExitBadRequest);
                     return ExitBadRequest;
                 }
@@ -275,6 +296,9 @@ static class NtuVpnHelper
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
         psi.WorkingDirectory = Path.GetDirectoryName(oc);
+        string temp = Path.Combine(Dir, "tmp");
+        Directory.CreateDirectory(temp);   // inside the admin-only folder; harden creates it too
+        FixedEnvironment(psi.EnvironmentVariables, Path.GetDirectoryName(oc), temp);
 
         var p = new Process();
         p.StartInfo = psi;
@@ -299,6 +323,25 @@ static class NtuVpnHelper
         }
         p.WaitForExit();   // also drains the async output readers
         return p.ExitCode;
+    }
+
+    // openconnect and the vpnc-script it runs (cscript, then netsh and route through %ComSpec%) get a
+    // fixed environment built from known system folders, not the one the helper inherited: nothing
+    // like SSLKEYLOGFILE, GNUTLS_* / P11_KIT_* / OPENSSL_*, COR_PROFILER or a different PATH.
+    static void FixedEnvironment(StringDictionary env, string ocDir, string tempDir)
+    {
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string system32 = Environment.SystemDirectory;
+        env.Clear();
+        env["SystemRoot"] = windows;
+        env["windir"] = windows;
+        env["SystemDrive"] = windows.Length >= 2 ? windows.Substring(0, 2) : "";   // "C:"
+        env["ComSpec"] = Path.Combine(system32, "cmd.exe");   // vpnc-script-win.js runs every command with it
+        env["PATHEXT"] = ".COM;.EXE;.BAT;.CMD";
+        env["PATH"] = ocDir + ";" + system32 + ";" + windows + ";" + Path.Combine(system32, "Wbem");
+        env["TEMP"] = tempDir;
+        env["TMP"] = tempDir;
+        env["ProgramData"] = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
     }
 
     // Ctrl+C makes openconnect log out and run vpnc-script's disconnect (routes, DNS) before exiting.

@@ -1,0 +1,8 @@
+# Top-level dependencies. requirements.txt pins these and everything they pull in, with hashes;
+# regenerate it with the command in DEVELOPING.md ("Updating the pinned Python packages").
+playwright
+keyring
+pyotp
+psutil
+pystray
+pillow
