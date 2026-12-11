@@ -91,9 +91,9 @@ has server shortcuts (enabled while connected), **Show Log** and **Quit**. A fai
 
 | Command | Does | Output / exit code |
 |---|---|---|
-| `./ntu-vpn.sh on` | connect, returns when the tunnel is up | `Connected to NTU VPN.` 0 · `Already connected.`/`Already connecting.` 0 · `Run: … harden` 3 · failure 1 |
+| `./ntu-vpn.sh on` | connect, returns when the tunnel is up | `Connected to NTU VPN.` 0 · `Already connected.`/`Already connecting.` 0 · `Run: … harden` 3 · no network 4 · failure 1 |
 | `./ntu-vpn.sh off` | disconnect, or cancel a connect in progress | `Disconnected.` 0 |
-| `./ntu-vpn.sh status` | current state | `Connected.` + `since=<epoch>` 0 · `Connecting.` 2 · `Not connected.` 1 |
+| `./ntu-vpn.sh status` | current state | `Connected.` + `since=<epoch>` 0 · `Connecting.` / `Reconnecting.` + `down=<s>` 2 · `Not connected.` 1 |
 | `./ntu-vpn.sh log` | last 40 log lines | 0 |
 | `./ntu-vpn.sh setup [--reset]` | first-time setup; `--reset` re-asks credentials | 0 |
 | `./ntu-vpn.sh harden` | re-pin the sudo rule | 0 |
@@ -105,6 +105,13 @@ doesn't allow extending it. As long as the tray app is running, it reconnects by
 `~/.ntu-vpn/want-up`, and `off`/**Disconnect** deletes it, so a disconnect you asked for is never undone.
 Failed reconnects back off (retry after 30 s, then 2 min) and pause after 3 failures in a row, so wrong
 credentials can't hammer Microsoft's login; click **Connect** to try again.
+
+**Flaky Wi-Fi:** when the connection drops, the VPN client often keeps running and retries internally, so it
+used to look "Connected" while nothing got through. Status now watches the client's own transport state: if
+the tunnel has been down for 15 s or more it shows **Reconnecting…** (with how long it's been down). If it is
+still stuck after 2.5 minutes, the tray app restarts the connection itself. If Wi-Fi is fully gone, connect attempts
+fail with "No network" and the tray app keeps retrying every 15 s until it's back; these never count toward the
+3-failure pause, because no login was attempted.
 
 **Server shortcuts** are optional. Create `~/.ntu-vpn/servers.json` (it stays out of the repo):
 

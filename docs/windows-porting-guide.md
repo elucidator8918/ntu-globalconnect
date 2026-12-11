@@ -170,7 +170,15 @@ stdin. If the client prints a new auth URL (a retry), run the login again for th
 7. **Shell strings.** Build process arguments as arrays, never as concatenated shell or `cmd /c` strings.
 8. **Editing a script while it runs** confused a running bash worker on macOS (not an issue for PowerShell or Python,
    but don't hot-edit a running worker).
-9. The macOS menu icon was "invisible" twice: hidden by a full menu bar, then saved as hidden by the OS. The
+9. **"Connected" while the tunnel was dead.** On flaky Wi-Fi, gpclient/openconnect stays running and retries
+   internally (`ESP detected dead peer` → `VPN transport: Unavailable`), keeping its pid/lock for minutes, so a
+   pid-based status said "Connected" while nothing got through. Then, once it gave up, three quick DNS failures
+   paused auto-reconnect, leaving the user offline. **Rules:** status must also check the *tunnel* is passing
+   traffic (macOS/Linux read the client's latest transport state for the current session and report
+   `Reconnecting.` after 15 s down; on Windows watch OpenConnect's reconnect/"dead peer" output or the adapter's
+   traffic). Restart a tunnel stuck for ~2.5 min. Classify "no network" failures separately (exit 4) and retry
+   them indefinitely; only login failures count toward the 3-strike pause.
+10. The macOS menu icon was "invisible" twice: hidden by a full menu bar, then saved as hidden by the OS. The
    Windows analogue is tray overflow; tell users to pin the icon (Settings → Personalization → Taskbar → Other
    system tray icons).
 
@@ -179,10 +187,12 @@ stdin. If the client prints a new auth URL (a retry), run the login again for th
 | Command | Output (first line) | Exit code |
 |---|---|---|
 | `status` | `Connected.` plus a 2nd line `since=<unix epoch>` | 0 |
-| | `Connecting.` | 2 |
+| | `Connecting.` (connect in progress) | 2 |
+| | `Reconnecting.` plus `down=<seconds>`: client running but tunnel down ≥ 15 s | 2 |
 | | `Not connected.` | 1 |
 | `on` | `Connected to NTU VPN.` when up; `Already connected.` / `Already connecting.` | 0 |
 | | setup or privilege missing (`Run: ... harden`) | 3 |
+| | no network: failed before any login was attempted (DNS/unreachable) | 4 |
 | | other failure (prints the last log lines) | 1 |
 | `off` | `Disconnected.` (also cancels a connect in progress) | 0 |
 | `log` | last 40 log lines | 0 |
@@ -192,6 +202,8 @@ stdin. If the client prints a new auth URL (a retry), run the login again for th
 The tray app relies only on this contract:
 - `since=` gives the connected duration
 - exit code 3 means "Setup needed"
+- exit code 4 means "No network": retry every ~15 s, never counts toward the pause
+- `Reconnecting.` + `down=` ≥ 150 s means the tunnel is stuck: restart it without clearing `want-up`
 - any other non-zero exit from `on` means "Last connect failed"
 
 Credential names: service `ntu-vpn`, accounts `email`, `password`, `totp`.

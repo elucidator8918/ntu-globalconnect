@@ -86,6 +86,7 @@ Re-run it after editing `applet.js`. Once installed you can reopen the app any t
 |---|---|---|
 | Shield with a slash | Not connected | **Connect** |
 | Half-filled shield + "…" | Connecting (about 15 s) | **Cancel** |
+| Half-filled shield + "…" | Reconnecting (tunnel dropped, client retrying) | **Disconnect** |
 | Filled lock-shield + "NTU" | Connected | time connected, **Disconnect** |
 
 Every state also has **Show Log**, server shortcuts (from `~/.ntu-vpn/servers.json`, opened in Terminal or VS Code,
@@ -98,6 +99,13 @@ doesn't allow extending it. As long as the menu app is running, it reconnects by
 Failed reconnects back off (retry after 30 s, then 2 min) and pause after 3 failures in a row, so wrong
 credentials can't hammer Microsoft's login; click **Connect** to try again.
 
+**Flaky Wi-Fi:** when the connection drops, the VPN client often keeps running and retries internally, so it
+used to look "Connected" while nothing got through. Status now watches the client's own transport state: if
+the tunnel has been down for 15 s or more it shows **Reconnecting…** (with how long it's been down). If it is
+still stuck after 2.5 minutes, the app restarts the connection itself. If Wi-Fi is fully gone, connect attempts
+fail with "No network" and the app keeps retrying every 15 s until it's back; these never count toward the
+3-failure pause, because no login was attempted.
+
 **Server shortcuts** are optional. Create `~/.ntu-vpn/servers.json` (it stays out of the repo):
 
 ```json
@@ -109,7 +117,7 @@ credentials can't hammer Microsoft's login; click **Connect** to try again.
 ```sh
 ./ntu-vpn.sh on       # connect (returns when the tunnel is up)
 ./ntu-vpn.sh off      # disconnect, or cancel a connect in progress
-./ntu-vpn.sh status   # Connected. / Connecting. / Not connected.  (exit 0 / 2 / 1)
+./ntu-vpn.sh status   # Connected. / Connecting. or Reconnecting. / Not connected.  (exit 0 / 2 / 1)
 ./ntu-vpn.sh log      # last 40 log lines
 HEADFUL=1 ./ntu-vpn.sh on   # show the browser to watch the login
 ```

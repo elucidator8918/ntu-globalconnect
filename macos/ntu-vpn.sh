@@ -77,11 +77,38 @@ vpn_up() {
     | grep -q 'Connected to VPN'
 }
 runlock_pid() { cat "$RUNLOCK/pid" 2>/dev/null | grep -oE '[0-9]+' | head -n 1; }
+# Seconds the tunnel has been down *inside* a running gpclient (it reconnects internally and
+# keeps its lock while the transport is "Unavailable", e.g. on flaky Wi-Fi). Prints nothing if up.
+# Only the current session's log (after the last "=== ... connecting" marker) is considered.
+transport_down_secs() {
+  [ -f "$LOG" ] || return 0
+  local last ts now t
+  last="$(tail -n 3000 "$LOG" | awk '/^=== .* connecting/{l=""} /VPN transport:/{l=$0} END{print l}')"
+  case "$last" in *"VPN transport: Unavailable"*) ;; *) return 0 ;; esac
+  ts="$(printf '%s' "$last" | sed -nE 's/^\[([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})Z.*/\1/p')"
+  [ -n "$ts" ] || return 0
+  t="$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "$ts" +%s 2>/dev/null)" || return 0
+  now="$(date +%s)"
+  echo $(( now - t ))
+}
+# The last connect attempt failed before any login was tried, because the network/DNS was down.
+last_attempt_was_network_error() {
+  [ -f "$LOG" ] || return 1
+  tail -n 400 "$LOG" | awk '/^=== .* connecting/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}' > "$DIR/.lastrun" 2>/dev/null || return 1
+  local rc=1
+  if grep -qiE 'dns error|error sending request|Network is unreachable|Network error|Could not resolve' "$DIR/.lastrun" \
+     && ! grep -q '^\[login\]' "$DIR/.lastrun"; then rc=0; fi
+  rm -f "$DIR/.lastrun"; return $rc
+}
 vpn_connecting() {
   [ -d "$RUNLOCK" ] && pid_alive "$(runlock_pid)" && ! vpn_up
 }
 cmd_status() {
   if vpn_up; then
+    local down; down="$(transport_down_secs)"
+    if [ -n "$down" ] && [ "$down" -ge 15 ]; then
+      echo "Reconnecting."; echo "down=$down"; return 2   # gpclient alive but tunnel dead
+    fi
     echo "Connected."
     local m; m="$(stat -f %m "$GPLOCK" 2>/dev/null)" && echo "since=$m"
     return 0
@@ -386,6 +413,9 @@ cmd_on() {
     if vpn_up; then echo "Connected to NTU VPN."; return 0; fi
     if ! kill -0 $! 2>/dev/null; then break; fi
   done
+  if last_attempt_was_network_error; then
+    echo "No network: could not reach the VPN portal (check Wi-Fi)." >&2; return 4
+  fi
   { echo "Failed to connect. Last log lines:"; tail -n 25 "$LOG"; } >&2; return 1
 }
 cmd_off() {
@@ -427,5 +457,6 @@ case "${1:-on}" in
   status) cmd_status ;;
   log)    tail -n 40 "$LOG" ;;
   _run)   cmd_run ;;
+  _kick)  gp="$(find_gpclient)" && sudo -n "$gp" disconnect >/dev/null 2>&1; echo "Kicked." ;;
   *)      echo "Usage: $0 {setup|harden|on|off|status|log}" >&2; exit 1 ;;
 esac

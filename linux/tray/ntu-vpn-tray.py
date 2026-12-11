@@ -42,6 +42,10 @@ WANT = os.path.join(STATE, "want-up")  # created by 'on', removed by 'off'
 # Auto-reconnect: NTU ends every session after 5 h (and ~60 min idle). If want-up exists and the
 # VPN is down, reconnect; back off after failures and pause after 3 in a row (never hammer the login).
 BACKOFF_S = [0, 30, 120]
+# Flaky Wi-Fi: gpclient keeps running while its tunnel is down (status "Reconnecting."). If that lasts
+# KICK_AFTER_S, drop the stuck tunnel (want-up stays) so a fresh connect follows. A connect that fails
+# with no network (exit 4) is retried every NET_RETRY_S and never counts toward the pause.
+KICK_AFTER_S, NET_RETRY_S = 150, 15
 POLL_S = 3
 STATUS_TIMEOUT_S = 5
 
@@ -70,6 +74,9 @@ def parse_status(rc, out):
     if rc == 0:
         return "up", since
     if rc == 2:
+        if out.startswith("Reconnecting."):
+            m = re.search(r"^down=(\d+)", out, re.M)
+            return "reconnecting", int(m.group(1)) if m else 0
         return "connecting", None
     return "down", None
 
@@ -150,10 +157,12 @@ class Tray:
         self.user_cancelled = False
         self.last_failed = None  # None | 'fail' | 'setup'
         self.state, self.since, self.local_since = "down", None, None
+        self._down_s = 0
         self.polling = False
         self.servers_key = None
         self.auto_fails, self.next_auto_at = 0, 0.0
         self.auto_attempt, self.auto_paused, self.was_up = False, False, False
+        self.kick_proc, self.kicked, self.net_waiting, self.net_notified = None, False, False, False
 
         self.ind = AppIndicator.Indicator.new(
             "ntu-vpn", ICON_DOWN, AppIndicator.IndicatorCategory.SYSTEM_SERVICES)
@@ -234,6 +243,7 @@ class Tray:
             return
         self.last_failed, self.user_cancelled = None, False
         self.auto_paused, self.auto_fails, self.auto_attempt = False, 0, False
+        self.net_waiting = self.net_notified = False
         self.on_proc = spawn(run_script("on"))
         if not self.on_proc:
             self.last_failed = "fail"
@@ -245,11 +255,13 @@ class Tray:
             return
         if self.on_proc:
             self.user_cancelled = True
+        self.net_waiting = self.net_notified = False
         self.off_proc = spawn(run_script("off"))
         self._render()
 
     def _connecting(self):
-        return self.state != "up" and (self.on_proc is not None or self.state == "connecting")
+        return self.state != "up" and (self.on_proc is not None or self.kick_proc is not None
+                                       or self.state in ("connecting", "reconnecting"))
 
     # ---- polling: status runs in a worker thread; results applied on main loop
     def _poll(self):
@@ -271,11 +283,21 @@ class Tray:
         self.polling = False
         self.state, self.since = res
         up = self.state == "up"
+        self._down_s = self.since if self.state == "reconnecting" else 0
+        down_s = self.since if self.state == "reconnecting" else 0
+        if self.state == "reconnecting":
+            self.since = None
         if self.off_proc and self.off_proc.poll() is not None:
             self.off_proc = None
         if self.on_proc and self.on_proc.poll() is not None:
             rc = self.on_proc.returncode
-            if rc != 0 and not self.user_cancelled and not up:
+            if rc == 4 and not self.user_cancelled and not up:
+                self.net_waiting, self.last_failed = True, None
+                self.next_auto_at = time.time() + NET_RETRY_S
+                if not self.net_notified:
+                    notify("No network — will reconnect when Wi-Fi is back")
+                    self.net_notified = True
+            elif rc != 0 and not self.user_cancelled and not up:
                 self.last_failed = "setup" if rc == 3 else "fail"
                 if self.auto_attempt:
                     self.auto_fails += 1
@@ -289,13 +311,23 @@ class Tray:
                     notify("Setup needed — run: ntu-vpn.sh harden" if rc == 3
                            else "Connect failed — see log")
             self.on_proc, self.user_cancelled, self.auto_attempt = None, False, False
+        if self.kick_proc and self.kick_proc.poll() is not None:
+            self.kick_proc = None
+        if up or (self.state != "reconnecting" and not self.net_waiting):
+            self.kicked = False
         if up:
             self.auto_fails, self.auto_paused, self.last_failed = 0, False, None
-        if (not up and self.state != "connecting" and not self.on_proc and not self.off_proc
+            self.net_waiting = self.net_notified = False
+        if (self.state == "reconnecting" and down_s >= KICK_AFTER_S and not self.kicked
+                and not self.kick_proc and not self.off_proc and os.path.exists(WANT)):
+            notify(f"VPN tunnel stuck for {round(down_s / 60)} min — restarting the connection")
+            self.kicked, self.kick_proc = True, spawn(run_script("_kick"))
+        if (not up and self.state not in ("connecting", "reconnecting") and not self.on_proc
+                and not self.off_proc and not self.kick_proc
                 and not self.auto_paused and os.path.exists(WANT) and time.time() >= self.next_auto_at):
             proc = spawn(run_script("on"))
             if proc:
-                if self.auto_fails == 0:
+                if self.auto_fails == 0 and not self.net_waiting:
                     notify("VPN dropped (session limit or network) — reconnecting…" if self.was_up
                            else "Reconnecting NTU VPN…")
                 self.on_proc, self.auto_attempt, self.last_failed = proc, True, None
@@ -322,8 +354,12 @@ class Tray:
         elif up:
             self.header.set_label("NTU VPN — Connected" + fmt_duration(self.since or self.local_since))
             self.act.set_label("Disconnect"); self.act.show()
+        elif self.state == "reconnecting":
+            self.header.set_label(f"NTU VPN — Reconnecting… (tunnel down {self._down_s} s)")
+            self.act.set_label("Disconnect"); self.act.show()
         elif connecting:
-            self.header.set_label("NTU VPN — Connecting…")
+            self.header.set_label("NTU VPN — Waiting for network…" if self.net_waiting
+                                  else "NTU VPN — Connecting…")
             self.act.set_label("Cancel"); self.act.show()
         else:
             self.header.set_label("NTU VPN — Not connected")
